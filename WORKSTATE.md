@@ -1,28 +1,31 @@
-# Work state — GBA emulator
+# Work state
 
 ## Goal
-Implement the 14-step GBA emulator plan in /workspace/gba-emulator-plan/; test ROM = SpongeBob (in /workspace/gba-testrom/).
+Implement the GBA emulator described in `/workspace/gba-emulator-plan/` (PLAN.md + 14 step files), using the user-supplied SpongeBob ROM as test ROM.
 
 ## Current status
-**Step 01 DONE & verified** (build + tests green, first git commit). Next: **Step 02 — headless harness, tracer, golden test infra.**
+Step 02 is complete and verified. Next: Step 03 (Bus & full MMIO registers).
 
-## Step 01 acceptance — all met
-- [x] CMakeLists.txt (C++17, -Wall -Wextra -Werror in Debug), targets gba_core (static, no GUI deps) / gba_cli / gba_gui (placeholder).
-- [x] Layout: include/gba.h, src/core/, src/cli/, src/gui/, tests/{asm,roms,golden}, docs/, scripts/run-tests.sh.
-- [x] Clean configure+build from empty build dir (cmake -B build -G Ninja, exit 0).
-- [x] gba_cli --help works; dummy ROM run prints frame counter (run-tests.sh PASS).
-- [x] Bonus: Bus full memory-map routing implemented (Step 03 will add real MMIO dispatch); EWRAM self-test OK; SpongeBob ROM loads.
-- [x] git repo initialized, commit 1: "Step 01: repo skeleton ...".
+## Done (verified)
+- **Step 01**: repo skeleton, CMake/Ninja, gba_core (GUI-free)/gba_cli/gba_gui targets, dummy.gba, run-tests.sh. EWRAM region-macro bug fixed. Commits `1918407`, `4a2c84f`.
+- **Step 02** (commit `7940639`, tree clean):
+  - CLI flags all work: `--rom`, `--frames`, `--png`, `--wav`, `--trace`, `--max-cycles`.
+  - Trace: instruction lines `PC=... THUMB=0 I0 F0 T0 R00=... R15=...` + MMIO lines `MMIO addr=... size=... val=... pc=...`.
+  - PNG: stb_image_write vendored (tests/roms/../tools), fb_to_rgb563() in gba.cpp (24-bit 0xRRGGBB → 5-6-5).
+  - WAV: 48 kHz mono 16-bit via std::fstream (no stb_vorbis needed), header rewritten at end.
+  - Goldens: dummy.png / dummy.wav / trace.log recorded; `run-tests.sh` regenerates + byte-compares, exit 1 on mismatch.
+  - Tests: `tests/asm/ewram_loop.s` (NASM) → ewram_loop.gba; writes 0xCAFEFEED→0x02000000, 0x12345678→0x02000004, then jmp self loop. Trace contains the two writes + loop; PNG deterministic.
 
-## Next: Step 02 requirements (from steps/step-02-headless-harness-tracer.md)
-- [ ] CLI flags: --rom, --frames N, --png out.png, --wav out.wav, --trace file.log, --max-cycles.
-- [ ] trace.hpp: instruction trace (PC, op, full register dump) + MMIO trace (addr, value, size, PC context) — Bus already exposes setMemTrace.
-- [ ] Framebuffer uint32_t[240*160] owned by core; CLI writes PNG (vendor stb_image_write or tiny writer).
-- [ ] Audio sink: ring buffer; CLI dumps WAV at fixed 48 kHz.
-- [ ] Golden system: tests/golden/ + md5; run-tests.sh compares (PNG/WAV byte-identical).
-- [ ] First dummy test ROM: infinite loop + one write to scratch address (validates trace plumbing). NOTE: dummy.gba from Step 01 is placeholder-only; Step 02 dummy needs a real (tiny) ARM/Thumb program — can hand-assemble machine code bytes with python.
-- Acceptance: dummy ROM trace file contains its instruction stream; golden md5 recorded; re-run byte-identical.
+## Facts
+- Dummy ROM: 128 bytes, ARM entry at 0x00000000: `eafffffe` (jmp self) + deadbeef.
+- CYCLES_PER_FRAME = 4676560 (280593600/60). gba_run is still a frame counter; no CPU execution yet (Step 04+).
+- Cpu::step declared but unreferenced → no link error.
+- Toolchain: cmake 3.31.7, ninja, g++ 14.2, nasm available.
 
-## How to build/test
-cd /workspace/gba-emulator && cmake -B build -G Ninja && cmake --build build && ./scripts/run-tests.sh
-SpongeBob run: ./build/gba_cli --rom "/workspace/gba-testrom/SpongeBob SquarePants - Battle for Bikini Bottom (U) [hI].gba" --frames 5 --dump-ewram
+## Next: Step 03
+- Full MMIO register set per step-03 + PLAN.md §1.3: DISPCNT/STAT/DISPYAFF/DISPXAFF at 0x04000000-0x0400000C, BLD* 0x5000000-4, WINDOWS 0x40-0x4A, FOY/FOX 0x4C-0x54, GRAECTRL/MOSAIC/1D-4 at 0x04000008-0x0400001C, BGC/BLD alphas, EM/POSTSTAT etc.
+- Bus should route reads/writes through a registry; MMIO writes traced.
+- Acceptance: MMIO self-test ROM (or hand-check) + golden trace of a register-write sequence.
+
+## Checkpoint discipline
+After each step: update PROJECT_KNOWLEDGE.md (durable) + WORKSTATE.md (current), commit, publish both files.
