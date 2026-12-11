@@ -116,3 +116,41 @@
 - **Verified:** clean build from scratch OK; run-tests.sh: unit 64/64 + cpu_arm golden OK (45/45) + dummy
   goldens byte-identical; SpongeBob loads. `Cpu::step` is unit-exercised but `gba_run` still uses the
   placeholder tick (wiring + boot = Step 06).
+
+## Step 05 — CPU: Thumb Mode + Exceptions (DONE, verified)
+- **Thumb 16-bit interpreter** `Cpu::stepThumb()` in `src/core/cpu.cpp`: shifts (LSL/LSR/ASR imm), MOV/CMP/
+  ADD/SUB imm8, misc ALU (AND/EOR/LSL/LSR/ASR/ADD/ADC/SUB/SBC/MUL/CMP/MOV/BIC/MVN/TST/CMN/NEG — low-register
+  form, Rdn+=Rm style), hi-reg MOV_ADD (0x4400) & MOV_reg (0x4600), BX, PC-relative LDR, reg/reg+imm loads &
+  stores (byte/half/signed), SP-relative str/ldr (byte/half), ADD/SUB SP, PUSH/POP (Rlist bits[7:0] + bit8 =
+  LR-slot/PC-slot — keystone-verified: push {lr}=0xB500, pop {pc}=0xBD00, pop {r4,pc}=0xBD10), STMIA/LDMIA,
+  B (cond+uncond), and 32-bit **BL/BLX-immediate** pairs.
+- **BL/BLX formula** (verified against 4 keystone samples, forward AND backward): hw1 = 11110 S imm10;
+  hw2(BL) = 11111 J1 J2 imm11, hw2(BLX) = 11101 J1 J2 imm11 (J1=bit10, J2=bit9, imm11=bits[8:0]);
+  offset = SignExtend22(imm10<<12 | J1<<11 | J2<<10 | imm11<<1); target = hw1addr+4+offset; LR = hw1addr+4.
+  BL stays Thumb; BLX switches to ARM (thumb=false). J1/J2 used as-is (~S is an assembler-side invariant).
+- **Exceptions/modes:** modes USR/FIQ/IRQ/SVC/ABT/UND; banked SPSR via `spsrBank[6]` (T-bit carried in CPSR
+  bit 24, emulator convention); `enterException(vector, newMode, setI, setF, retAddr)` saves CPSR→SPSR, forces
+  ARM, writes LR, r[15]=vector+8; `MOVS/SUBS PC,LR` in a banked mode restores CPSR+T (`restoreCpsrOnReturn`).
+- **Interrupts:** IE=0x04000200 / IF=0x04000202 (GBATEK, IF write-1-to-clear — already W1C from Step 03);
+  `pollIrq` requires ime && !CPSR.I && (IE&IF); single vector 0x18; **LR_irq = notExecuted+4**. IME + EI-delay:
+  `step()` order is pollIrq FIRST, then the eiPending→ime raise — an IRQ pending across the ei() boundary
+  fires at the NEXT boundary (gboy lesson, acceptance-tested by hand_ei_irq, trace-verified).
+- **Known simplification (documented, Step 06/13):** `r[16]` is unified — R8–R14 are NOT physically banked
+  per mode (only SPSR is banked; LR is written on exception entry). Real handlers relying on the IRQ bank
+  stack (R13_irq) see the unified SP. `Cpu::reset()` clears ime/eiPending (the harness reuses one Cpu —
+  a prior case's ime leaked into hand_ei_irq; found by decoding detail=0x4).
+- **Acceptance harness:** `tests/asm/gen_cpu_thumb_tests.py` → `cpu_thumb_cases.inc` (39 table cases, manual
+  ARMv4T encodings + capstone round-trip; keystone used as ground-truth oracle for BL/BLX and PUSH/POP slots)
+  + `tests/cpu_thumb_test.cpp` with 4 hand sections: hand_bx (ARM↔Thumb interworking both directions),
+  hand_svc (Thumb SWI → SVC → ARM handler → MOVS PC,LR), hand_irq (IE/IF+IME → IRQ → handler → return;
+  trace shows LR_irq=0x02000004=notExecuted+4), hand_ei_irq (detail=7: no-early-IRQ / entered / restored).
+  **43/43 pass**, golden `tests/golden/cpu_thumb.txt` CHECKSUM 6840fc3bfe932d2f, double-run byte-identical.
+  ARM 45/45 (checksum 3122a4f1daf1bda6, unchanged) + unit 64/64 unchanged.
+- **Bus changes:** `read16`/`read8` gained the `trace=true` param (matches read32) so the Thumb fetch path
+  bypasses the MEM trace. NO address constants touched (memory-map lesson re-applied: diff audited,
+  EWRAM=0x02000000 / IWRAM=0x03000000 comments intact).
+- **Provenance:** all encodings keystone 0.9.2 + capstone 5.0.7 derived/round-trip-checked; NOT verified
+  against real ARM hardware — flagged for Step 13 (same caveat as Step 04). ARM-mode BLX-immediate remains
+  unimplemented (documented in cpu.cpp); Thumb BLX-im IS implemented. RRX still has no test case.
+- **Commit:** b54b0c3 (10 files, +1232/−33). `gba_run` still uses the placeholder tick — wiring the CPU into
+  the frame loop + booting a real ROM = Step 06.
