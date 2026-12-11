@@ -38,8 +38,8 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc) {
         memcpy(&v, ewram_ + (a & 0x3FFFF), 4);
     } else if (IS_IWRAM) {      // IWRAM (32K, mirrored to 0x03008000+)
         memcpy(&v, iwram_ + (a & 0x7FFF), 4);
-    } else if (IS_IO) {         // IO regs (skeleton)
-        memcpy(&v, io_ + (a & 0x3FF), 4);
+    } else if (IS_IO) {         // IO regs: table-driven MMIO registry (Step 03)
+        mmio_.read(a, 4, &v);
     } else if (IS_PALETTE) {
         v = palette_[(a & 0x3FE) >> 1];
     } else if (IS_VRAM) {
@@ -61,7 +61,7 @@ uint16_t Bus::read16(uint32_t a, uint32_t pc) {
     } else if (IS_IWRAM) {
         memcpy(&v, iwram_ + (a & 0x7FFF), 2);
     } else if (IS_IO) {
-        memcpy(&v, io_ + (a & 0x3FF), 2);
+        uint32_t t = 0; mmio_.read(a, 2, &t); v = (uint16_t)t;
     } else if (IS_PALETTE) {
         v = palette_[(a & 0x3FE) >> 1];
     } else if (IS_VRAM) {
@@ -83,7 +83,7 @@ uint8_t Bus::read8(uint32_t a, uint32_t pc) {
     } else if (IS_IWRAM) {
         v = iwram_[a & 0x7FFF];
     } else if (IS_IO) {
-        v = io_[a & 0x3FF];
+        uint32_t t = 0; mmio_.read(a, 1, &t); v = (uint8_t)t;
     } else if (IS_PALETTE) {
         v = (uint8_t)(palette_[(a & 0x3FE) >> 1] & 0xFF);
     } else if (IS_VRAM) {
@@ -103,7 +103,7 @@ void Bus::write32(uint32_t a, uint32_t v, uint32_t pc) {
     } else if (IS_IWRAM) {
         memcpy(iwram_ + (a & 0x7FFF), &v, 4);
     } else if (IS_IO) {
-        memcpy(io_ + (a & 0x3FF), &v, 4);
+        mmio_.write(a, 4, v);
     } else if (IS_PALETTE) {
         palette_[(a & 0x3FE) >> 1] = (uint16_t)v;
     } else if (IS_VRAM) {
@@ -121,7 +121,7 @@ void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
     } else if (IS_IWRAM) {
         memcpy(iwram_ + (a & 0x7FFF), &v, 2);
     } else if (IS_IO) {
-        memcpy(io_ + (a & 0x3FF), &v, 2);
+        mmio_.write(a, 2, v);
     } else if (IS_PALETTE) {
         palette_[(a & 0x3FE) >> 1] = v;
     } else if (IS_VRAM) {
@@ -138,7 +138,7 @@ void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
     } else if (IS_IWRAM) {
         iwram_[a & 0x7FFF] = v;
     } else if (IS_IO) {
-        io_[a & 0x3FF] = v;
+        mmio_.write(a, 1, v);
     } else if (IS_PALETTE) {
         uint16_t* p = &palette_[(a & 0x3FE) >> 1];
         if (a & 1) *p = (uint16_t)((*p & 0xFF) | (v << 8));

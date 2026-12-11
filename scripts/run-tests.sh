@@ -10,6 +10,14 @@ TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT
 fail=0
 if [ ! -x "$CLI" ]; then echo "run-tests: gba_cli not found at $CLI (build first)"; exit 2; fi
+# Step 03: MMIO registry unit tests + loop-trace acceptance harness.
+TESTS="$ROOT/build/gba_tests"
+if [ -x "$TESTS" ]; then
+  echo "== gba_tests (unit) =="
+  if ! "$TESTS"; then echo "run-tests: unit tests FAILED"; exit 1; fi
+else
+  echo "run-tests: warning: build/gba_tests missing (build first)"; fail=1
+fi
 shopt -s nullglob
 for rom in "$ROOT"/tests/roms/*.gba; do
   name="$(basename "$rom" .gba)"

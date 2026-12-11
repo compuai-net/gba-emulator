@@ -14,6 +14,7 @@ add_compile_options(-Wall -Wextra -Werror $<$<CONFIG:Debug>:-Wno-unused-function
 add_library(gba_core STATIC
   src/core/gba.cpp
   src/core/bus.cpp
+  src/core/mmio.cpp
 )
 target_include_directories(gba_core PUBLIC include src)
 
@@ -25,3 +26,7 @@ target_include_directories(gba_cli PRIVATE tools)
 
 # --- gba_gui: placeholder until Step 14 ---
 add_executable(gba_gui src/gui/main.cpp)
+
+# --- Step 03 unit tests: MMIO registry + loop-trace acceptance harness ---
+add_executable(gba_tests tests/mmio_test.cpp)
+target_link_libraries(gba_tests PRIVATE gba_core)

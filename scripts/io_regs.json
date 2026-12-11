@@ -1,0 +1,681 @@
+[
+{
+"addr": 67108864,
+"size": 2,
+"acc": "R/W",
+"name": "DISPCNT",
+"desc": "LCD Control"
+},
+{
+"addr": 67108866,
+"size": 2,
+"acc": "R/W",
+"name": "",
+"desc": "Undocumented - Green Swap"
+},
+{
+"addr": 67108868,
+"size": 2,
+"acc": "R/W",
+"name": "DISPSTAT",
+"desc": "General LCD Status (STAT,LYC)"
+},
+{
+"addr": 67108870,
+"size": 2,
+"acc": "R",
+"name": "VCOUNT",
+"desc": "Vertical Counter (LY)"
+},
+{
+"addr": 67108872,
+"size": 2,
+"acc": "R/W",
+"name": "BG0CNT",
+"desc": "BG0 Control"
+},
+{
+"addr": 67108874,
+"size": 2,
+"acc": "R/W",
+"name": "BG1CNT",
+"desc": "BG1 Control"
+},
+{
+"addr": 67108876,
+"size": 2,
+"acc": "R/W",
+"name": "BG2CNT",
+"desc": "BG2 Control"
+},
+{
+"addr": 67108878,
+"size": 2,
+"acc": "R/W",
+"name": "BG3CNT",
+"desc": "BG3 Control"
+},
+{
+"addr": 67108880,
+"size": 2,
+"acc": "W",
+"name": "BG0HOFS",
+"desc": "BG0 X-Offset"
+},
+{
+"addr": 67108882,
+"size": 2,
+"acc": "W",
+"name": "BG0VOFS",
+"desc": "BG0 Y-Offset"
+},
+{
+"addr": 67108884,
+"size": 2,
+"acc": "W",
+"name": "BG1HOFS",
+"desc": "BG1 X-Offset"
+},
+{
+"addr": 67108886,
+"size": 2,
+"acc": "W",
+"name": "BG1VOFS",
+"desc": "BG1 Y-Offset"
+},
+{
+"addr": 67108888,
+"size": 2,
+"acc": "W",
+"name": "BG2HOFS",
+"desc": "BG2 X-Offset"
+},
+{
+"addr": 67108890,
+"size": 2,
+"acc": "W",
+"name": "BG2VOFS",
+"desc": "BG2 Y-Offset"
+},
+{
+"addr": 67108892,
+"size": 2,
+"acc": "W",
+"name": "BG3HOFS",
+"desc": "BG3 X-Offset"
+},
+{
+"addr": 67108894,
+"size": 2,
+"acc": "W",
+"name": "BG3VOFS",
+"desc": "BG3 Y-Offset"
+},
+{
+"addr": 67108896,
+"size": 2,
+"acc": "W",
+"name": "BG2PA",
+"desc": "BG2 Rotation/Scaling Parameter A (dx)"
+},
+{
+"addr": 67108898,
+"size": 2,
+"acc": "W",
+"name": "BG2PB",
+"desc": "BG2 Rotation/Scaling Parameter B (dmx)"
+},
+{
+"addr": 67108900,
+"size": 2,
+"acc": "W",
+"name": "BG2PC",
+"desc": "BG2 Rotation/Scaling Parameter C (dy)"
+},
+{
+"addr": 67108902,
+"size": 2,
+"acc": "W",
+"name": "BG2PD",
+"desc": "BG2 Rotation/Scaling Parameter D (dmy)"
+},
+{
+"addr": 67108904,
+"size": 4,
+"acc": "W",
+"name": "BG2X",
+"desc": "BG2 Reference Point X-Coordinate"
+},
+{
+"addr": 67108908,
+"size": 4,
+"acc": "W",
+"name": "BG2Y",
+"desc": "BG2 Reference Point Y-Coordinate"
+},
+{
+"addr": 67108912,
+"size": 2,
+"acc": "W",
+"name": "BG3PA",
+"desc": "BG3 Rotation/Scaling Parameter A (dx)"
+},
+{
+"addr": 67108914,
+"size": 2,
+"acc": "W",
+"name": "BG3PB",
+"desc": "BG3 Rotation/Scaling Parameter B (dmx)"
+},
+{
+"addr": 67108916,
+"size": 2,
+"acc": "W",
+"name": "BG3PC",
+"desc": "BG3 Rotation/Scaling Parameter C (dy)"
+},
+{
+"addr": 67108918,
+"size": 2,
+"acc": "W",
+"name": "BG3PD",
+"desc": "BG3 Rotation/Scaling Parameter D (dmy)"
+},
+{
+"addr": 67108920,
+"size": 4,
+"acc": "W",
+"name": "BG3X",
+"desc": "BG3 Reference Point X-Coordinate"
+},
+{
+"addr": 67108924,
+"size": 4,
+"acc": "W",
+"name": "BG3Y",
+"desc": "BG3 Reference Point Y-Coordinate"
+},
+{
+"addr": 67108928,
+"size": 2,
+"acc": "W",
+"name": "WIN0H",
+"desc": "Window 0 Horizontal Dimensions"
+},
+{
+"addr": 67108930,
+"size": 2,
+"acc": "W",
+"name": "WIN1H",
+"desc": "Window 1 Horizontal Dimensions"
+},
+{
+"addr": 67108932,
+"size": 2,
+"acc": "W",
+"name": "WIN0V",
+"desc": "Window 0 Vertical Dimensions"
+},
+{
+"addr": 67108934,
+"size": 2,
+"acc": "W",
+"name": "WIN1V",
+"desc": "Window 1 Vertical Dimensions"
+},
+{
+"addr": 67108936,
+"size": 2,
+"acc": "R/W",
+"name": "WININ",
+"desc": "Inside of Window 0 and 1"
+},
+{
+"addr": 67108938,
+"size": 2,
+"acc": "R/W",
+"name": "WINOUT",
+"desc": "Inside of OBJ Window &amp; Outside of Windows"
+},
+{
+"addr": 67108940,
+"size": 2,
+"acc": "W",
+"name": "MOSAIC",
+"desc": "Mosaic Size"
+},
+{
+"addr": 67108944,
+"size": 2,
+"acc": "R/W",
+"name": "BLDCNT",
+"desc": "Color Special Effects Selection"
+},
+{
+"addr": 67108946,
+"size": 2,
+"acc": "R/W",
+"name": "BLDALPHA",
+"desc": "Alpha Blending Coefficients"
+},
+{
+"addr": 67108948,
+"size": 2,
+"acc": "W",
+"name": "BLDY",
+"desc": "Brightness (Fade-In/Out) Coefficient"
+},
+{
+"addr": 67108960,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND1CNT_L",
+"desc": "Channel 1 Sweep register (NR10)"
+},
+{
+"addr": 67108962,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND1CNT_H",
+"desc": "Channel 1 Duty/Length/Envelope (NR11, NR12)"
+},
+{
+"addr": 67108964,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND1CNT_X",
+"desc": "Channel 1 Frequency/Control (NR13, NR14)"
+},
+{
+"addr": 67108968,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND2CNT_L",
+"desc": "Channel 2 Duty/Length/Envelope (NR21, NR22)"
+},
+{
+"addr": 67108972,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND2CNT_H",
+"desc": "Channel 2 Frequency/Control (NR23, NR24)"
+},
+{
+"addr": 67108976,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND3CNT_L",
+"desc": "Channel 3 Stop/Wave RAM select (NR30)"
+},
+{
+"addr": 67108978,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND3CNT_H",
+"desc": "Channel 3 Length/Volume (NR31, NR32)"
+},
+{
+"addr": 67108980,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND3CNT_X",
+"desc": "Channel 3 Frequency/Control (NR33, NR34)"
+},
+{
+"addr": 67108984,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND4CNT_L",
+"desc": "Channel 4 Length/Envelope (NR41, NR42)"
+},
+{
+"addr": 67108988,
+"size": 2,
+"acc": "R/W",
+"name": "SOUND4CNT_H",
+"desc": "Channel 4 Frequency/Control (NR43, NR44)"
+},
+{
+"addr": 67108992,
+"size": 2,
+"acc": "R/W",
+"name": "SOUNDCNT_L",
+"desc": "Control Stereo/Volume/Enable (NR50, NR51)"
+},
+{
+"addr": 67108994,
+"size": 2,
+"acc": "R/W",
+"name": "SOUNDCNT_H",
+"desc": "Control Mixing/DMA Control"
+},
+{
+"addr": 67108996,
+"size": 2,
+"acc": "R/W",
+"name": "SOUNDCNT_X",
+"desc": "Control Sound on/off (NR52)"
+},
+{
+"addr": 67109024,
+"size": 4,
+"acc": "W",
+"name": "FIFO_A",
+"desc": "Channel A FIFO, Data 0-3"
+},
+{
+"addr": 67109028,
+"size": 4,
+"acc": "W",
+"name": "FIFO_B",
+"desc": "Channel B FIFO, Data 0-3"
+},
+{
+"addr": 67109040,
+"size": 4,
+"acc": "W",
+"name": "DMA0SAD",
+"desc": "DMA 0 Source Address"
+},
+{
+"addr": 67109044,
+"size": 4,
+"acc": "W",
+"name": "DMA0DAD",
+"desc": "DMA 0 Destination Address"
+},
+{
+"addr": 67109048,
+"size": 2,
+"acc": "W",
+"name": "DMA0CNT_L",
+"desc": "DMA 0 Word Count"
+},
+{
+"addr": 67109050,
+"size": 2,
+"acc": "R/W",
+"name": "DMA0CNT_H",
+"desc": "DMA 0 Control"
+},
+{
+"addr": 67109052,
+"size": 4,
+"acc": "W",
+"name": "DMA1SAD",
+"desc": "DMA 1 Source Address"
+},
+{
+"addr": 67109056,
+"size": 4,
+"acc": "W",
+"name": "DMA1DAD",
+"desc": "DMA 1 Destination Address"
+},
+{
+"addr": 67109060,
+"size": 2,
+"acc": "W",
+"name": "DMA1CNT_L",
+"desc": "DMA 1 Word Count"
+},
+{
+"addr": 67109062,
+"size": 2,
+"acc": "R/W",
+"name": "DMA1CNT_H",
+"desc": "DMA 1 Control"
+},
+{
+"addr": 67109064,
+"size": 4,
+"acc": "W",
+"name": "DMA2SAD",
+"desc": "DMA 2 Source Address"
+},
+{
+"addr": 67109068,
+"size": 4,
+"acc": "W",
+"name": "DMA2DAD",
+"desc": "DMA 2 Destination Address"
+},
+{
+"addr": 67109072,
+"size": 2,
+"acc": "W",
+"name": "DMA2CNT_L",
+"desc": "DMA 2 Word Count"
+},
+{
+"addr": 67109074,
+"size": 2,
+"acc": "R/W",
+"name": "DMA2CNT_H",
+"desc": "DMA 2 Control"
+},
+{
+"addr": 67109076,
+"size": 4,
+"acc": "W",
+"name": "DMA3SAD",
+"desc": "DMA 3 Source Address"
+},
+{
+"addr": 67109080,
+"size": 4,
+"acc": "W",
+"name": "DMA3DAD",
+"desc": "DMA 3 Destination Address"
+},
+{
+"addr": 67109084,
+"size": 2,
+"acc": "W",
+"name": "DMA3CNT_L",
+"desc": "DMA 3 Word Count"
+},
+{
+"addr": 67109086,
+"size": 2,
+"acc": "R/W",
+"name": "DMA3CNT_H",
+"desc": "DMA 3 Control"
+},
+{
+"addr": 67109120,
+"size": 2,
+"acc": "R/W",
+"name": "TM0CNT_L",
+"desc": "Timer 0 Counter/Reload"
+},
+{
+"addr": 67109122,
+"size": 2,
+"acc": "R/W",
+"name": "TM0CNT_H",
+"desc": "Timer 0 Control"
+},
+{
+"addr": 67109124,
+"size": 2,
+"acc": "R/W",
+"name": "TM1CNT_L",
+"desc": "Timer 1 Counter/Reload"
+},
+{
+"addr": 67109126,
+"size": 2,
+"acc": "R/W",
+"name": "TM1CNT_H",
+"desc": "Timer 1 Control"
+},
+{
+"addr": 67109128,
+"size": 2,
+"acc": "R/W",
+"name": "TM2CNT_L",
+"desc": "Timer 2 Counter/Reload"
+},
+{
+"addr": 67109130,
+"size": 2,
+"acc": "R/W",
+"name": "TM2CNT_H",
+"desc": "Timer 2 Control"
+},
+{
+"addr": 67109132,
+"size": 2,
+"acc": "R/W",
+"name": "TM3CNT_L",
+"desc": "Timer 3 Counter/Reload"
+},
+{
+"addr": 67109134,
+"size": 2,
+"acc": "R/W",
+"name": "TM3CNT_H",
+"desc": "Timer 3 Control"
+},
+{
+"addr": 67109152,
+"size": 4,
+"acc": "R/W",
+"name": "SIODATA32",
+"desc": "SIO Data (Normal-32bit Mode; shared with below)"
+},
+{
+"addr": 67109152,
+"size": 2,
+"acc": "R/W",
+"name": "SIOMULTI0",
+"desc": "SIO Data 0 (Parent) (Multi-Player Mode)"
+},
+{
+"addr": 67109154,
+"size": 2,
+"acc": "R/W",
+"name": "SIOMULTI1",
+"desc": "SIO Data 1 (1st Child) (Multi-Player Mode)"
+},
+{
+"addr": 67109156,
+"size": 2,
+"acc": "R/W",
+"name": "SIOMULTI2",
+"desc": "SIO Data 2 (2nd Child) (Multi-Player Mode)"
+},
+{
+"addr": 67109158,
+"size": 2,
+"acc": "R/W",
+"name": "SIOMULTI3",
+"desc": "SIO Data 3 (3rd Child) (Multi-Player Mode)"
+},
+{
+"addr": 67109160,
+"size": 2,
+"acc": "R/W",
+"name": "SIOCNT",
+"desc": "SIO Control Register"
+},
+{
+"addr": 67109162,
+"size": 2,
+"acc": "R/W",
+"name": "SIOMLT_SEND",
+"desc": "SIO Data (Local of MultiPlayer; shared below)"
+},
+{
+"addr": 67109162,
+"size": 2,
+"acc": "R/W",
+"name": "SIODATA8",
+"desc": "SIO Data (Normal-8bit and UART Mode)"
+},
+{
+"addr": 67109168,
+"size": 2,
+"acc": "R",
+"name": "KEYINPUT",
+"desc": "Key Status"
+},
+{
+"addr": 67109170,
+"size": 2,
+"acc": "R/W",
+"name": "KEYCNT",
+"desc": "Key Interrupt Control"
+},
+{
+"addr": 67109172,
+"size": 2,
+"acc": "R/W",
+"name": "RCNT",
+"desc": "SIO Mode Select/General Purpose Data"
+},
+{
+"addr": 67109184,
+"size": 2,
+"acc": "R/W",
+"name": "JOYCNT",
+"desc": "SIO JOY Bus Control"
+},
+{
+"addr": 67109200,
+"size": 4,
+"acc": "R/W",
+"name": "JOY_RECV",
+"desc": "SIO JOY Bus Receive Data"
+},
+{
+"addr": 67109204,
+"size": 4,
+"acc": "R/W",
+"name": "JOY_TRANS",
+"desc": "SIO JOY Bus Transmit Data"
+},
+{
+"addr": 67109376,
+"size": 2,
+"acc": "R/W",
+"name": "IE",
+"desc": "Interrupt Enable Register"
+},
+{
+"addr": 67109378,
+"size": 2,
+"acc": "R/W",
+"name": "IF",
+"desc": "Interrupt Request Flags / IRQ Acknowledge"
+},
+{
+"addr": 67109380,
+"size": 2,
+"acc": "R/W",
+"name": "WAITCNT",
+"desc": "Game Pak Waitstate Control"
+},
+{
+"addr": 67109384,
+"size": 2,
+"acc": "R/W",
+"name": "IME",
+"desc": "Interrupt Master Enable Register"
+},
+{
+"addr": 67109632,
+"size": 1,
+"acc": "R/W",
+"name": "POSTFLG",
+"desc": "Undocumented - Post Boot Flag"
+},
+{
+"addr": 67109633,
+"size": 1,
+"acc": "W",
+"name": "HALTCNT",
+"desc": "Undocumented - Power Down Control"
+}
+]

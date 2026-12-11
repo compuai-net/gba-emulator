@@ -3,6 +3,7 @@
 #include <vector>
 #include <string>
 #include <functional>
+#include "mmio.hpp"
 
 namespace gba {
 
@@ -21,7 +22,7 @@ public:
 
     uint8_t* ewram() { return ewram_; }          // 0x02000000, 256K
     uint8_t* iwram() { return iwram_; }          // 0x03000000, 32K
-    uint8_t* io()    { return io_; }             // 0x04000000
+    const uint8_t* io() const { return mmio_.storage(); }  // 0x04000000 (Step 03: Mmio registry)
     uint16_t* palette() { return palette_; }     // 0x05000000
     uint8_t* vram()  { return vram_; }           // 0x06000000, 64K
     uint8_t* oam()   { return oam_; }            // 0x07000000
@@ -33,7 +34,7 @@ public:
 private:
     uint8_t ewram_[0x40000] = {};
     uint8_t iwram_[0x8000]  = {};
-    uint8_t io_[0x400]      = {};
+    Mmio mmio_;
     uint8_t reserved_[0x3C00] = {};               // 0x04000400..0x04003FFF
     uint16_t palette_[0x200] = {};
     uint8_t vram_[0x10000]  = {};
