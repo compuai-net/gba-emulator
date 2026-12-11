@@ -116,9 +116,19 @@ C("ldm_pc_branch",
   ["ldmia r4,{r0,pc}","mov r1,#0x11","mov r1,#0x22","mov r1,#0x33","mov r1,#0xEE"],
   [(A_REG,1,0xEE)], initR=[0,0,0,0,DATA], maxSteps=10,
   preset=[(DATA+4, BASE+16)])
+# STMDB maps the register list (ascending) onto the address block (ascending):
+# the LOWEST register lands at the LOWEST address of the block -- the SAME
+# convention as stm_ia_wb above and as Thumb PUSH.  The P/U bits only choose
+# the block's position relative to Rn (here DB: block=[Rn-4N, Rn), wb=Rn-4N).
+# Cross-checked three ways: (1) stm_ia_wb uses the identical convention;
+# (2) the PUSH/POP round-trip requires lr and pc to share the HIGHEST slot
+#     (stmdb {..,lr} + ldmia {..,pc}); (3) a real ROM's prologue/epilogue pair
+#     only returns correctly under this ordering.  The previous expectation had
+#     the order REVERSED (r0->DATA+12), which sent every ARM function return to
+#     a callee-saved register instead of lr -- the Step-06 boot-escape bug.
 C("stmdb", ["stmdb r4!,{r0,r1,r2,r3}"],
-  [(A_MEM32,DATA+12,0xA),(A_MEM32,DATA+8,0xB),(A_MEM32,DATA+4,0xC),
-   (A_MEM32,DATA,0xD),(A_REG,4,DATA)], initR=[0xA,0xB,0xC,0xD,DATA+16])
+  [(A_MEM32,DATA,0xA),(A_MEM32,DATA+4,0xB),(A_MEM32,DATA+8,0xC),
+   (A_MEM32,DATA+12,0xD),(A_REG,4,DATA)], initR=[0xA,0xB,0xC,0xD,DATA+16])
 # LDM with S (the ^ suffix == bit22): PC in list -> CPSR loaded from the PC word.
 # maxSteps=1 so the branch target (== the CPSR value) is never executed.
 C("ldm_s_cpsr", ["ldmia r4,{r0,pc}^"],

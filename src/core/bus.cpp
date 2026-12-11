@@ -1,7 +1,9 @@
 #include "bus.hpp"
+#include "ppu.hpp"   // Step 06: full Ppu for DISPSTAT/VCOUNT hooks
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include "bios_shim.inc"   // Step 06: fake BIOS vectors + GBATEK IRQ handler
 
 namespace gba {
 
@@ -23,27 +25,40 @@ void Bus::traceMem(uint32_t a, uint32_t v, int s, uint32_t pc, bool isWrite) {
 static constexpr uint32_t OPEN_BUS = 0x00000000u;
 
 // Explicit region ranges (mirrors included where the GBA mirrors them).
+#define IS_BIOS    (a < 0x00004000u)
 #define IS_EWRAM   (a >= 0x02000000u && a < 0x02800000u)
 #define IS_IWRAM   (a >= 0x03000000u && a < 0x03008000u)
+// GBATEK: 03007F00..03007FFF is mirrored at 03FFFF00..03FFFFFF (256 bytes)
+// so the user IRQ handler can be fetched via [03FFFFFC].
+#define IS_IWRAM_MIRROR (a >= 0x03FFFF00u && a < 0x04000000u)
+#define IWRAM_MIRROR_IDX (0x7F00u + (a & 0xFFu))
 #define IS_IO      (a >= 0x04000000u && a < 0x04000400u)
 #define IS_PALETTE (a >= 0x05000000u && a < 0x05000400u)
-#define IS_VRAM    (a >= 0x06000000u && a < 0x06010000u)
+#define IS_VRAM    (a >= 0x06000000u && a < 0x06018000u)  // 96K (Step 06)
 #define IS_OAM     (a >= 0x07000000u && a < 0x07000400u)
 #define IS_ROM     (a >= 0x08000000u && a < 0x0A000000u)
 #define ROM_IDX    ((a - 0x08000000u) % (uint32_t)(romSize() ? romSize() : 1))
 
 uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
+    dma_.drain(a);  // Step 06: pending DMA to this region runs first
     uint32_t v = OPEN_BUS;
-    if (IS_EWRAM) {            // EWRAM (256K)
+    if (IS_BIOS) {              // Fake BIOS shim (Step 06): vectors at 0x000..0x1FF;
+        v = (a < 0x200u) ? kBiosShim[a >> 2] : 0u;  // 0x200..0x3FFF unused -> 0
+    } else if (IS_EWRAM) {      // EWRAM (256K)
         memcpy(&v, ewram_ + (a & 0x3FFFF), 4);
-    } else if (IS_IWRAM) {      // IWRAM (32K, mirrored to 0x03008000+)
+    } else if (IS_IWRAM) {      // IWRAM (32K)
         memcpy(&v, iwram_ + (a & 0x7FFF), 4);
+    } else if (IS_IWRAM_MIRROR) {  // 03FFFF00..03FFFFFF -> 03007F00..03007FFF
+        uint32_t idx = IWRAM_MIRROR_IDX;
+        v = 0;
+        for (int i = 0; i < 4; i++)  // byte-wise: defensive on unaligned reads
+            v |= ((uint32_t)iwram_[(idx + i) & 0x7FFF]) << (8 * i);
     } else if (IS_IO) {         // IO regs: table-driven MMIO registry (Step 03)
         mmio_.read(a, 4, &v);
     } else if (IS_PALETTE) {
         v = palette_[(a & 0x3FE) >> 1];
     } else if (IS_VRAM) {
-        memcpy(&v, vram_ + (a & 0xFFFF), 4);
+        memcpy(&v, vram_ + (a - 0x06000000u), 4);
     } else if (IS_OAM) {
         memcpy(&v, oam_ + (a & 0x3FF), 4);
     } else if (IS_ROM) {
@@ -60,24 +75,39 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
                 v |= ((uint32_t)romPtr()[(idx + i) % sz]) << (8 * i);
         }
     }
-    // BIOS 0x00000000 / open bus regions: 0 for now.
+    // Open-bus regions: 0. (BIOS 0x00000000 is served by the shim above.)
     // trace==false: instruction-fetch path (CPU) must not flood the MEM trace.
     if (trace) traceMem(a, v, 4, pc, false);
     return v;
 }
 
 uint16_t Bus::read16(uint32_t a, uint32_t pc, bool trace) {
+    dma_.drain(a);
     uint16_t v = 0;
-    if (IS_EWRAM) {
+    if (IS_BIOS) {
+        uint32_t w = (a < 0x200u) ? kBiosShim[a >> 2] : 0u;
+        v = (uint16_t)((a & 2u) ? (w >> 16) : (w & 0xFFFFu));
+    } else if (IS_EWRAM) {
         memcpy(&v, ewram_ + (a & 0x3FFFF), 2);
     } else if (IS_IWRAM) {
         memcpy(&v, iwram_ + (a & 0x7FFF), 2);
+    } else if (IS_IWRAM_MIRROR) {
+        uint32_t idx = IWRAM_MIRROR_IDX;
+        v = (uint16_t)(iwram_[idx & 0x7FFF] | (iwram_[(idx + 1) & 0x7FFF] << 8));
     } else if (IS_IO) {
-        uint32_t t = 0; mmio_.read(a, 2, &t); v = (uint16_t)t;
+        // Step 06: live PPU state for DISPSTAT (flags) and VCOUNT (line).
+        if (ppu_ && a == 0x04000004u) {
+            uint32_t t = 0; mmio_.read(a, 2, &t);
+            v = (uint16_t)((t & 0xFFF8u) | ppu_->dispstatFlags());
+        } else if (ppu_ && a == 0x04000006u) {
+            v = (uint16_t)ppu_->line();
+        } else {
+            uint32_t t = 0; mmio_.read(a, 2, &t); v = (uint16_t)t;
+        }
     } else if (IS_PALETTE) {
         v = palette_[(a & 0x3FE) >> 1];
     } else if (IS_VRAM) {
-        memcpy(&v, vram_ + (a & 0xFFFF), 2);
+        memcpy(&v, vram_ + (a - 0x06000000u), 2);
     } else if (IS_OAM) {
         memcpy(&v, oam_ + (a & 0x3FF), 2);
     } else if (IS_ROM) {
@@ -89,17 +119,31 @@ uint16_t Bus::read16(uint32_t a, uint32_t pc, bool trace) {
 }
 
 uint8_t Bus::read8(uint32_t a, uint32_t pc, bool trace) {
+    dma_.drain(a);
     uint8_t v = 0;
-    if (IS_EWRAM) {
+    if (IS_BIOS) {
+        uint32_t w = (a < 0x200u) ? kBiosShim[a >> 2] : 0u;
+        v = (uint8_t)(w >> ((a & 3u) * 8));
+    } else if (IS_EWRAM) {
         v = ewram_[a & 0x3FFFF];
     } else if (IS_IWRAM) {
         v = iwram_[a & 0x7FFF];
+    } else if (IS_IWRAM_MIRROR) {
+        v = iwram_[IWRAM_MIRROR_IDX & 0x7FFF];
     } else if (IS_IO) {
-        uint32_t t = 0; mmio_.read(a, 1, &t); v = (uint8_t)t;
+        // Step 06: live PPU state for byte reads of DISPSTAT/VCOUNT.
+        if (ppu_ && a == 0x04000004u) {
+            uint32_t t = 0; mmio_.read(a, 1, &t);
+            v = (uint8_t)((t & 0xF8u) | ppu_->dispstatFlags());
+        } else if (ppu_ && a == 0x04000006u) {
+            v = (uint8_t)(ppu_->line() & 0xFF);
+        } else {
+            uint32_t t = 0; mmio_.read(a, 1, &t); v = (uint8_t)t;
+        }
     } else if (IS_PALETTE) {
         v = (uint8_t)(palette_[(a & 0x3FE) >> 1] & 0xFF);
     } else if (IS_VRAM) {
-        v = vram_[a & 0xFFFF];
+        v = vram_[a - 0x06000000u];
     } else if (IS_OAM) {
         v = oam_[a & 0x3FF];
     } else if (IS_ROM) {
@@ -110,16 +154,24 @@ uint8_t Bus::read8(uint32_t a, uint32_t pc, bool trace) {
 }
 
 void Bus::write32(uint32_t a, uint32_t v, uint32_t pc) {
-    if (IS_EWRAM) {
+    dma_.drain(a);
+    if (IS_BIOS) {
+        // BIOS is read-only (shim); writes ignored.
+    } else if (IS_EWRAM) {
         memcpy(ewram_ + (a & 0x3FFFF), &v, 4);
     } else if (IS_IWRAM) {
         memcpy(iwram_ + (a & 0x7FFF), &v, 4);
+    } else if (IS_IWRAM_MIRROR) {
+        uint32_t idx = IWRAM_MIRROR_IDX;
+        for (int i = 0; i < 4; i++)
+            iwram_[(idx + i) & 0x7FFF] = (uint8_t)(v >> (8 * i));
     } else if (IS_IO) {
         mmio_.write(a, 4, v);
+        if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 4);
     } else if (IS_PALETTE) {
         palette_[(a & 0x3FE) >> 1] = (uint16_t)v;
     } else if (IS_VRAM) {
-        memcpy(vram_ + (a & 0xFFFF), &v, 4);
+        memcpy(vram_ + (a - 0x06000000u), &v, 4);
     } else if (IS_OAM) {
         memcpy(oam_ + (a & 0x3FF), &v, 4);
     }
@@ -128,16 +180,28 @@ void Bus::write32(uint32_t a, uint32_t v, uint32_t pc) {
 }
 
 void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
-    if (IS_EWRAM) {
+    dma_.drain(a);
+    if (IS_BIOS) {
+        // BIOS is read-only (shim); writes ignored.
+    } else if (IS_EWRAM) {
         memcpy(ewram_ + (a & 0x3FFFF), &v, 2);
     } else if (IS_IWRAM) {
         memcpy(iwram_ + (a & 0x7FFF), &v, 2);
+    } else if (IS_IWRAM_MIRROR) {
+        uint32_t idx = IWRAM_MIRROR_IDX;
+        iwram_[idx & 0x7FFF] = (uint8_t)(v & 0xFF);
+        iwram_[(idx + 1) & 0x7FFF] = (uint8_t)(v >> 8);
     } else if (IS_IO) {
-        mmio_.write(a, 2, v);
+        // Step 06: DISPSTAT flag bits 0-2 are RO (PPU-owned); software may
+        // only write enables/LYC (bits 3-15). VCOUNT is RO.
+        if (ppu_ && a == 0x04000004u) mmio_.write(a, 2, (uint16_t)(v & 0xFFF8u));
+        else if (ppu_ && a == 0x04000006u) { /* RO */ }
+        else mmio_.write(a, 2, v);
+        if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 2);
     } else if (IS_PALETTE) {
         palette_[(a & 0x3FE) >> 1] = v;
     } else if (IS_VRAM) {
-        memcpy(vram_ + (a & 0xFFFF), &v, 2);
+        memcpy(vram_ + (a - 0x06000000u), &v, 2);
     } else if (IS_OAM) {
         memcpy(oam_ + (a & 0x3FF), &v, 2);
     }
@@ -145,18 +209,24 @@ void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
 }
 
 void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
-    if (IS_EWRAM) {
+    dma_.drain(a);
+    if (IS_BIOS) {
+        // BIOS is read-only (shim); writes ignored.
+    } else if (IS_EWRAM) {
         ewram_[a & 0x3FFFF] = v;
     } else if (IS_IWRAM) {
         iwram_[a & 0x7FFF] = v;
+    } else if (IS_IWRAM_MIRROR) {
+        iwram_[IWRAM_MIRROR_IDX & 0x7FFF] = v;
     } else if (IS_IO) {
         mmio_.write(a, 1, v);
+        if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 1);
     } else if (IS_PALETTE) {
         uint16_t* p = &palette_[(a & 0x3FE) >> 1];
         if (a & 1) *p = (uint16_t)((*p & 0xFF) | (v << 8));
         else       *p = (uint16_t)((*p & 0xFF00) | v);
     } else if (IS_VRAM) {
-        vram_[a & 0xFFFF] = v;
+        vram_[a - 0x06000000u] = v;
     } else if (IS_OAM) {
         oam_[a & 0x3FF] = v;
     }

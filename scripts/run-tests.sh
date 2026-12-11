@@ -58,6 +58,21 @@ if [ -x "$THUMBT" ]; then
   fi
   if ! "$THUMBT" > /dev/null; then echo "run-tests: gba_cpu_thumb_tests FAILED"; fail=1; fi
 fi
+# Step 06: PPU timing/rendering + DMA engine self-checking harnesses.
+PPUT="$ROOT/build/gba_ppu_tests"
+if [ -x "$PPUT" ]; then
+  echo "== gba_ppu_tests (PPU) =="
+  if ! "$PPUT"; then echo "run-tests: gba_ppu_tests FAILED"; exit 1; fi
+else
+  echo "run-tests: warning: build/gba_ppu_tests missing (build first)"; fail=1
+fi
+DMAT="$ROOT/build/gba_dma_tests"
+if [ -x "$DMAT" ]; then
+  echo "== gba_dma_tests (DMA) =="
+  if ! "$DMAT"; then echo "run-tests: gba_dma_tests FAILED"; exit 1; fi
+else
+  echo "run-tests: warning: build/gba_dma_tests missing (build first)"; fail=1
+fi
 shopt -s nullglob
 for rom in "$ROOT"/tests/roms/*.gba; do
   name="$(basename "$rom" .gba)"

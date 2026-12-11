@@ -1,0 +1,162 @@
+// Step 06 acceptance tests: DMA engine (pulled forward from Step 09).
+//
+// Run via scripts/run-tests.sh (build/gba_dma_tests). Exit code = failures.
+// Self-checking against GBATEK "DMA Transfer Channels": register decode
+// (incl. the straddling 32-bit CNT_L/CNT_H write SpongeBob uses), immediate
+// execution, VBlank/HBlank deferral + drain, repeat, IRQ-on-end, address
+// modes.
+#include "core/bus.hpp"
+#include "core/dma.hpp"
+#include <cstdio>
+#include <cstdint>
+
+static int g_checks = 0, g_failures = 0;
+#define CHECK(cond, msg) do { g_checks++; if (!(cond)) { g_failures++; \
+    std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, msg); } } while (0)
+
+using namespace gba;
+
+// DMA3 register block (channel 3 = the one SpongeBob's boot stub uses).
+static const uint32_t SAD3  = 0x40000D4u;
+static const uint32_t DAD3  = 0x40000D8u;
+static const uint32_t CNTL3 = 0x40000DCu;
+static const uint32_t CNTH3 = 0x40000DEu;
+
+// CNT_H bits (GBATEK):
+static const uint16_t H_REPEAT  = 0x0200;
+static const uint16_t H_32BIT   = 0x0400;
+static const uint16_t H_T_VBLANK= 0x1000;  // timing bits 12-13 = 01
+static const uint16_t H_T_HBLANK= 0x2000;  // timing = 10
+static const uint16_t H_IRQ     = 0x4000;
+static const uint16_t H_ENABLE  = 0x8000;
+
+static void arm(Bus& bus, uint32_t src, uint32_t dst, uint32_t transfers, uint16_t cntH) {
+    bus.write32(SAD3, src, 0);
+    bus.write32(DAD3, dst, 0);
+    bus.write16(CNTL3, (uint16_t)(transfers - 1), 0);
+    bus.write16(CNTH3, cntH, 0);
+}
+
+static void test_immediate_32() {
+    Bus bus;
+    for (int i = 0; i < 10; i++) bus.write32(0x02000000u + 4u * i, 0xDEAD0000u + i, 0);
+    arm(bus, 0x02000000u, 0x03000000u, 10, H_ENABLE | H_32BIT);  // immediate, word
+    bool ok = true;
+    for (int i = 0; i < 10; i++)
+        if (bus.read32(0x03000000u + 4u * i, 0) != 0xDEAD0000u + i) ok = false;
+    CHECK(ok, "immediate 32-bit copy EWRAM->IWRAM");
+    CHECK(bus.dma().channel(3).enabled() == false, "immediate: enable auto-clears");
+}
+
+static void test_spongebob_straddle() {
+    // SpongeBob's boot stub writes CNT_L+CNT_H in ONE word store:
+    //   0x40000DC <- 0x8400_00xx  (cntH=0x8400: 32-bit+enable, cntL=xx)
+    Bus bus;
+    for (int i = 0; i < 8; i++) bus.write32(0x02000000u + 4u * i, 0x11110000u + i, 0);
+    bus.write32(SAD3, 0x02000000u, 0);
+    bus.write32(DAD3, 0x03000000u, 0);
+    bus.write32(CNTL3, 0x84000007u, 0);   // cntL=7 -> 8 transfers, cntH=0x8400
+    bool ok = true;
+    for (int i = 0; i < 8; i++)
+        if (bus.read32(0x03000000u + 4u * i, 0) != 0x11110000u + i) ok = false;
+    CHECK(ok, "straddling word write arms+runs 32-bit immediate");
+    // Decode check: cntL=7 survived; CNT_H bit10 (32-bit) set. The enable bit
+    // (15) auto-clears after the immediate transfer completes (GBATEK).
+    CHECK(bus.dma().channel(3).cntL == 7 &&
+          (bus.dma().channel(3).cntH & H_32BIT) != 0,
+          "CNT_L/CNT_H decode from straddling write");
+}
+
+static void test_16bit() {
+    Bus bus;
+    for (int i = 0; i < 8; i++) bus.write16(0x02000000u + 2u * i, (uint16_t)(0x2200 + i), 0);
+    arm(bus, 0x02000000u, 0x03000000u, 8, H_ENABLE);  // bit10 clear -> halfwords
+    bool ok = true;
+    for (int i = 0; i < 8; i++)
+        if (bus.read16(0x03000000u + 2u * i, 0) != (uint16_t)(0x2200 + i)) ok = false;
+    CHECK(ok, "16-bit immediate copy");
+}
+
+static void test_vblank_deferred_and_drain() {
+    Bus bus;
+    for (int i = 0; i < 4; i++) bus.write32(0x02000000u + 4u * i, 0x33330000u + i, 0);
+    arm(bus, 0x02000000u, 0x03001000u, 4, H_ENABLE | H_32BIT | H_T_VBLANK);
+    CHECK(bus.dma().channel(3).queued, "VBlank-timed: queued");
+    // Raw IWRAM access (bus.read32 would drain -- that is the next check).
+    const uint32_t* dstRaw = (const uint32_t*)(bus.iwram() + 0x1000);
+    CHECK(dstRaw[0] == 0 && dstRaw[1] == 0, "VBlank-timed: dest untouched before event");
+    // Drain: a CPU read of the destination range runs the transfer.
+    CHECK(bus.read32(0x03001004u, 0) == 0x33330001u, "drain: dest read runs transfer");
+    CHECK(!bus.dma().channel(3).queued, "drain: queued cleared");
+
+    // Re-arm; this time the Ppu signal (not a drain) runs it.
+    arm(bus, 0x02000000u, 0x03002000u, 4, H_ENABLE | H_32BIT | H_T_VBLANK);
+    CHECK(bus.dma().channel(3).queued, "VBlank-timed: queued again");
+    bus.dma().signalVBlank();
+    bool ok = true;
+    for (int i = 0; i < 4; i++)
+        if (bus.read32(0x03002000u + 4u * i, 0) != 0x33330000u + i) ok = false;
+    CHECK(ok, "signalVBlank runs deferred transfer");
+}
+
+static void test_hblank_deferred() {
+    Bus bus;
+    for (int i = 0; i < 4; i++) bus.write32(0x02000000u + 4u * i, 0x44440000u + i, 0);
+    arm(bus, 0x02000000u, 0x03003000u, 4, H_ENABLE | H_32BIT | H_T_HBLANK);
+    CHECK(bus.dma().channel(3).queued, "HBlank-timed: queued");
+    bus.dma().signalHBlank();
+    CHECK(bus.read32(0x03003000u, 0) == 0x44440000u, "signalHBlank runs deferred transfer");
+    // VBlank signal must NOT run HBlank-timed channels.
+    arm(bus, 0x02000000u, 0x03004000u, 4, H_ENABLE | H_32BIT | H_T_HBLANK);
+    bus.dma().signalVBlank();
+    CHECK(bus.dma().channel(3).queued, "VBlank signal leaves HBlank channel queued");
+}
+
+static void test_repeat() {
+    Bus bus;
+    for (int i = 0; i < 4; i++) bus.write32(0x02000000u + 4u * i, 0x55550000u + i, 0);
+    arm(bus, 0x02000000u, 0x03005000u, 4, H_ENABLE | H_32BIT | H_T_VBLANK | H_REPEAT);
+    bus.dma().signalVBlank();
+    CHECK(bus.read32(0x03005000u, 0) == 0x55550000u, "repeat: first run");
+    CHECK(bus.dma().channel(3).enabled(), "repeat: enable stays set");
+    // Change the source, re-signal -> runs again with fresh data.
+    bus.write32(0x02000000u, 0x66660000u, 0);
+    bus.dma().signalVBlank();
+    CHECK(bus.read32(0x03005000u, 0) == 0x66660000u, "repeat: re-runs on next VBlank");
+}
+
+static void test_irq_on_end() {
+    Bus bus;
+    for (int i = 0; i < 2; i++) bus.write32(0x02000000u + 4u * i, 0x77770000u + i, 0);
+    arm(bus, 0x02000000u, 0x03006000u, 2, H_ENABLE | H_32BIT | H_IRQ);
+    // Channel 3 -> IF bit 11 (GBATEK IE/IF table: DMA0..3 = bits 8..11).
+    uint16_t iff = bus.read16(0x04000202u, 0);
+    CHECK((iff & 0x0800u) != 0, "IRQ-on-end raises IF bit 8+ch");
+    bus.write16(0x04000202u, 0x0800u, 0);  // write-1-to-clear
+    CHECK((bus.read16(0x04000202u, 0) & 0x0800u) == 0, "IF bit clears");
+}
+
+static void test_addr_modes() {
+    Bus bus;
+    // Pattern word i lives at 0x02000000+4i with value 0x88880000+i.
+    for (int i = 0; i < 5; i++) bus.write32(0x02000000u + 4u * i, 0x88880000u + i, 0);
+    // src ctrl = 1 (decrement, CNT_H bits 7-8), dest fixed (bits 5-6 = 2).
+    arm(bus, 0x02000010u, 0x03007000u, 4,
+        H_ENABLE | H_32BIT | (uint16_t)(1 << 7) | (uint16_t)(2 << 5));
+    // Reads src 0x10,0x0C,0x08,0x04 -> words 0x88880004,03,02,01; dest fixed
+    // -> final value = last read = word at 0x04 = 0x88880001.
+    CHECK(bus.read32(0x03007000u, 0) == 0x88880001u, "src-decrement + fixed dest");
+}
+
+int main() {
+    test_immediate_32();
+    test_spongebob_straddle();
+    test_16bit();
+    test_vblank_deferred_and_drain();
+    test_hblank_deferred();
+    test_repeat();
+    test_irq_on_end();
+    test_addr_modes();
+    std::printf("dma_tests: %d checks, %d failures\n", g_checks, g_failures);
+    return g_failures != 0;
+}

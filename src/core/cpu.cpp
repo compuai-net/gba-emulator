@@ -89,15 +89,29 @@ void Cpu::reset(uint32_t romBase) {
     eiPending = false;            // Cpu -- reset() must clear it, else a prior
 }                                 // case's ime leaks into the next one)
 
-// ---------------- Step 05: instruction-boundary semantics ------------------
-// Every instruction boundary: (1) dispatch a pending IRQ if IME is set and
-// CPSR.I is clear, (2) apply a deferred ei() raise, (3) execute one instruction.
-// The EI-delay models the gboy lesson: ei() does not raise IME until the NEXT
-// boundary, so an IRQ requested during/before that boundary is delivered one
-// boundary late (matches the observed gboy behaviour the plan calls out).
+// ---------------- Step 05/06: instruction-boundary semantics ---------------
+// Every instruction boundary: (1) sync the IME register (0x04000208) into the
+// ime member, (2) dispatch a pending IRQ if IME is set and CPSR.I is clear,
+// (3) apply a deferred ei() raise and persist it to the register, (4) execute
+// one instruction. The EI-delay models the gboy lesson: ei() does not raise
+// IME until AFTER this boundary's poll, so an IRQ requested across the ei()
+// boundary is delivered one boundary late (matches the observed gboy
+// behaviour the plan calls out). A game writing 0x04000208=1 instead takes
+// effect at the very next boundary's poll (Step 06: IME is a pure register).
 uint32_t Cpu::step() {
+    // Step 06: on the GBA, IME is a pure MMIO register (0x04000208) -- there
+    // is no EI/DI instruction. Sync it first so a game's register write takes
+    // effect at the very next boundary's poll; the ei() test hook still gets
+    // exactly one deferred raise that lands after the poll (gboy lesson).
+    if (bus) ime = (bus->read16(0x04000208u, r[15], false) & 1u) != 0;
     if (pollIrq(*bus)) { cycles += 3; return 3; }   // exception entry cost (documented choice)
-    if (eiPending) { eiPending = false; ime = true; }
+    if (eiPending) {
+        eiPending = false;
+        ime = true;
+        // Persist the raise into the register, or the next boundary's sync
+        // (which reads MMIO=0) would cancel it before it is ever polled.
+        if (bus) bus->write16(0x04000208u, 1, r[15]);
+    }
     return thumb ? stepThumb() : stepArm();
 }
 
@@ -114,7 +128,14 @@ int Cpu::bankIdx(int m) {
 }
 
 void Cpu::ei() { eiPending = true; }
-void Cpu::di() { eiPending = false; ime = false; }
+void Cpu::di() {
+    eiPending = false;
+    ime = false;
+    // Mirror the disable into the IME register so the per-boundary sync in
+    // step() cannot resurrect it (and a stale MMIO=1 from a previous test
+    // case cannot leak into this one -- handRun reuses one Bus).
+    if (bus) bus->write16(0x04000208u, 0, r[15]);
+}
 
 // IRQ dispatch. IE=0x04000200, IF=0x04000202 (GBATEK, IF write-1-to-clear).
 // All GBA IRQ sources share the single 0x18 vector; the handler is expected to
@@ -304,7 +325,30 @@ uint32_t Cpu::stepArm() {
                  wb = (w >> 21) & 1, load = (w >> 20) & 1;
             uint32_t rnIdx = (w >> 16) & 0xF, rn = r[rnIdx], list = w & 0xFFFF;
             int n = 0; for (uint32_t m = list; m; m >>= 1) n += (m & 1);
-            uint32_t cur = pre ? (up ? rn + 4 : rn - 4) : rn;
+            // ARM LDM/STM register<->address mapping (verified against the
+            // canonical prologue/epilogue symmetry and the SpongeBob boot stub):
+            // the register list (ascending) maps onto a contiguous block of N
+            // words (ascending): the LOWEST-numbered register lives at the
+            // LOWEST address in every variant.  P/U only select the block's
+            // position relative to Rn:
+            //   IA (P=0,U=1): [Rn,        Rn+4N)     writeback Rn+4N
+            //   IB (P=1,U=1): [Rn+4,      Rn+4+4N)   writeback Rn+4N
+            //   DA (P=0,U=0): [Rn-4(N-1), Rn]        writeback Rn-4(N-1)
+            //   DB (P=1,U=0): [Rn-4N,     Rn-4)      writeback Rn-4N
+            // (STMDB sp!,{r4-r10,lr} + LDMIA sp!,{r4-r10,pc} is slot-symmetric
+            //  exactly under this rule: lr and pc share the highest slot.)
+            uint32_t lo, wback;
+            if (n == 0) {                     // empty list: UNPREDICTABLE, leave Rn
+                lo = rn; wback = rn;
+            } else if (up) {
+                lo = pre ? rn + 4 : rn;
+                wback = rn + 4u * (uint32_t)n;
+            } else {
+                lo = pre ? rn - 4u * (uint32_t)n
+                         : rn - 4u * ((uint32_t)n - 1);
+                wback = lo;
+            }
+            uint32_t cur = lo;
             uint32_t pcVal = 0; bool pcIn = false;
             for (int reg = 0; reg < 16; reg++) {
                 if (!(list & (1u << reg))) continue;
@@ -314,9 +358,9 @@ uint32_t Cpu::stepArm() {
                 } else {
                     bus->write32(cur, (reg == 15) ? r[15] : r[reg], addr);
                 }
-                cur = up ? cur + 4 : cur - 4;
+                cur += 4;                     // always ascending inside the block
             }
-            if (wb) r[rnIdx] = up ? rn + 4u * (uint32_t)n : rn - 4u * (uint32_t)n;
+            if (wb) r[rnIdx] = wback;
             if (load && pcIn) {
                 next = pcVal;                 // standard LDM branch to the PC word
                 if (sBit) cpsr = pcVal;       // LDM^: CPSR sourced from the PC word

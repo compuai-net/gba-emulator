@@ -16,6 +16,8 @@ add_library(gba_core STATIC
   src/core/bus.cpp
   src/core/mmio.cpp
   src/core/cpu.cpp
+  src/core/ppu.cpp
+  src/core/dma.cpp
 )
 target_include_directories(gba_core PUBLIC include src)
 
@@ -45,3 +47,11 @@ target_include_directories(gba_cpu_tests PRIVATE tests)
 add_executable(gba_cpu_thumb_tests tests/cpu_thumb_test.cpp)
 target_link_libraries(gba_cpu_thumb_tests PRIVATE gba_core)
 target_include_directories(gba_cpu_thumb_tests PRIVATE tests)
+
+# --- Step 06 unit tests: PPU timing + rendering acceptance harness ----------
+add_executable(gba_ppu_tests tests/ppu_test.cpp)
+target_link_libraries(gba_ppu_tests PRIVATE gba_core)
+
+# --- Step 06 unit tests: DMA engine acceptance harness ----------------------
+add_executable(gba_dma_tests tests/dma_test.cpp)
+target_link_libraries(gba_dma_tests PRIVATE gba_core)

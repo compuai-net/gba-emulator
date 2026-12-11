@@ -184,7 +184,10 @@ int main() {
             cpu.vectorBase = VEC;
             cpu.cpsr = 0x10;                  // USER, I clear (unmasked)
             cpu.thumb = true;                 // main code is Thumb
-            cpu.ime = true;                   // master enable on
+            // Step 06: IME is the MMIO register 0x04000208 -- enable it via
+            // the register (step()'s per-boundary sync reads it from there);
+            // writing the cpu.ime member directly would be wiped by the sync.
+            bus.write16(0x04000208u, 1, 0);   // master enable on
             bus.write16(0x04000200u, 0x0001, 0);   // IE  = timer0
             bus.raiseIrq(0x0001);                  // IF  = timer0 pending (device hook:
                                                    // a plain write16 would be W1C-cleared)

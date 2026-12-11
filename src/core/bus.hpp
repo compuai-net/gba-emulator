@@ -4,14 +4,18 @@
 #include <string>
 #include <functional>
 #include "mmio.hpp"
+#include "dma.hpp"
 
 namespace gba {
+
+class Ppu;  // Step 06: PPU hooks into the IO window (DISPSTAT/VCOUNT).
 
 // MMIO/trace callback: (addr, value, size, pc)
 using MemTraceFn = std::function<void(uint32_t addr, uint32_t val, int size, uint32_t pc, bool isWrite)>;
 
 class Bus {
 public:
+    Bus() : dma_(this) {}
     bool loadRom(const std::string& path);
     uint32_t read32(uint32_t addr, uint32_t pc, bool trace = true);
     uint16_t read16(uint32_t addr, uint32_t pc, bool trace = true);
@@ -28,12 +32,17 @@ public:
     // by writing the register; it must go through Mmio::raiseIrq().
     void raiseIrq(uint16_t mask) { mmio_.raiseIrq(mask); }
     uint16_t* palette() { return palette_; }     // 0x05000000
-    uint8_t* vram()  { return vram_; }           // 0x06000000, 64K
+    uint8_t* vram()  { return vram_; }           // 0x06000000, 96K (flat, no mirror)
     uint8_t* oam()   { return oam_; }            // 0x07000000
     uint8_t* romPtr() { return rom_.data(); }    // 0x08000000 (mirrored to 32M)
     size_t romSize() const { return rom_.size(); }
 
     void setMemTrace(MemTraceFn fn) { traceFn_ = std::move(fn); }
+    // Step 06: attach the PPU so the Bus can serve live DISPSTAT flags and
+    // VCOUNT. Null -> the MMIO registry answers those addresses directly.
+    void attachPpu(Ppu* p) { ppu_ = p; }
+    // Step 06: DMA engine (pulled forward from Step 09 -- see dma.hpp).
+    Dma& dma() { return dma_; }
 
 private:
     uint8_t ewram_[0x40000] = {};
@@ -41,10 +50,12 @@ private:
     Mmio mmio_;
     uint8_t reserved_[0x3C00] = {};               // 0x04000400..0x04003FFF
     uint16_t palette_[0x200] = {};
-    uint8_t vram_[0x10000]  = {};
+    uint8_t vram_[0x18000]  = {};           // 0x06000000, 96K (Step 06: OBJ tiles + bitmaps)
     uint8_t oam_[0x400]     = {};
     std::vector<uint8_t> rom_;
     MemTraceFn traceFn_;
+    Ppu* ppu_ = nullptr;                    // Step 06 (optional)
+    Dma dma_;                               // Step 06 (owns Bus* backref)
 
     void traceMem(uint32_t a, uint32_t v, int s, uint32_t pc, bool isWrite);
     bool inMmio(uint32_t a) const { return a >= 0x04000000 && a < 0x06000000; }

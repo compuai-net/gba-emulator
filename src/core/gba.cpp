@@ -1,5 +1,8 @@
 #include "gba.h"
 #include "bus.hpp"
+#include "ppu.hpp"
+#include "cpu.hpp"
+#include "cart.hpp"
 #include "trace.hpp"
 #include "audio.hpp"
 #include <cstdio>
@@ -7,11 +10,9 @@
 
 namespace gba {
 
-// Cycles per frame: 280,593,600 Hz / 60 fps ≈ 4,676,560
-static constexpr uint64_t CYCLES_PER_FRAME = 280593600ull / 60ull;
+// Step 06: a GBA frame is 228 lines * 1232 cycles = 280,896 CPU cycles
+// (~59.73 Hz at the 16.78 MHz master clock) -- GBATEK "LCD Dimensions".
 static constexpr int FB_W = 240, FB_H = 160;
-// Samples pushed per frame through the audio ring (48000 / 60).
-static constexpr uint32_t SAMPLES_PER_FRAME = AudioRing::kSampleRate / 60;
 
 static std::string baseName(const std::string& p) {
     size_t slash = p.find_last_of('/');
@@ -43,9 +44,18 @@ int gba_run(const Config& cfg, Result& res) {
         });
     }
 
-    // Step 01 skeleton: no CPU execution yet (Steps 04/05). We count frames
-    // against the cycle budget so CLI/test plumbing can be validated.
-    uint64_t budget = cfg.maxCycles ? cfg.maxCycles : cfg.frames * CYCLES_PER_FRAME;
+    // --- cartridge header (Step 06: title / size / checksum) --------------
+    Cartridge cart;
+    cart.parse(bus.romPtr(), bus.romSize());
+    if (cart.valid) {
+        std::fprintf(stderr, "cart: title=\"%s\" code=\"%s\" size=%zu save=%s "
+                     "checksum=%s fixed=0x%02X(%s)\n",
+                     cart.title, cart.gameCode, cart.romSize, cart.saveType.c_str(),
+                     cart.checksumOk ? "OK" : "BAD", cart.fixed,
+                     cart.fixedOk ? "OK" : "BAD");
+    } else {
+        std::fprintf(stderr, "cart: header too small (%zu bytes)\n", cart.romSize);
+    }
 
     // --- scripted Bus self-test (validates trace + memory plumbing) ------
     if (cfg.dumpEwram) {
@@ -62,24 +72,41 @@ int gba_run(const Config& cfg, Result& res) {
     // --- audio ring: silence until the APU (Step 10) ----------------------
     AudioRing ring;
 
-    // --- frame loop -------------------------------------------------------
-    res.fb.assign(FB_W * FB_H, 0xFF000000u);
-    while (res.cycles < budget) {
-        res.cycles += CYCLES_PER_FRAME;   // placeholder tick
-        res.frames++;
-        for (uint32_t i = 0; i < SAMPLES_PER_FRAME; i++) ring.push(0);
-        if (res.frames >= cfg.frames) break;
-    }
+    // --- Step 06: real boot + CPU/PPU execution ---------------------------
+    // Post-BIOS init state (plan: "mGBA-style init"): registers cleared, SVC
+    // mode with IRQ/FIQ masked, stack in IWRAM, IME off, DISPCNT 0 (display
+    // off), palette/VRAM/OAM zeroed (Bus defaults). The CPU starts at the
+    // cartridge entry-point field 0x08000000 -- commercial and homebrew carts
+    // place their boot branch there (the BIOS hands control to the cart the
+    // same way; the logo at 0x04..0x9F rules out 0x08000008 as an entry).
+    Ppu ppu(&bus);
+    bus.attachPpu(&ppu);
+    Cpu cpu;
+    cpu.bus = &bus;
+    cpu.reset(0x08000000u);              // regs 0, SVC, IRQ/FIQ masked, sp=IWRAM
+    // GBATEK: a real BIOS leaves SP_svc = 0x03007FE0; Cpu::reset() keeps
+    // 0x03007F00 for the Step 04/05 test contract, so boot sets it here.
+    cpu.r[13] = 0x03007FE0u;
+    cpu.r[15] = 0x08000000u;             // boot at the cart entry branch (+0)
+    cpu.ime = false;                     // IME also gated by MMIO 0x04000208
 
-    // Framebuffer: deterministic placeholder gradient (r = x, g = y) in
-    // BGR555 until the PPU exists (Step 06). NOT real video output.
-    for (int y = 0; y < FB_H; y++) {
-        for (int x = 0; x < FB_W; x++) {
-            uint32_t r5 = (uint32_t)x * 31u / (uint32_t)(FB_W - 1);
-            uint32_t g5 = (uint32_t)y * 31u / (uint32_t)(FB_H - 1);
-            res.fb[(size_t)y * FB_W + x] = (r5 << 10) | (g5 << 5) | 31u;
-        }
+    uint64_t budget = cfg.maxCycles
+                    ? cfg.maxCycles
+                    : (uint64_t)cfg.frames * Ppu::kFrameCycles;
+    while (cpu.cycles < budget) {
+        uint32_t c = cpu.step();
+        if (c == 0) break;               // defensive: never spin forever
+        ppu.step(c);
+        // Audio: silence until the APU (Step 10); keep the ring drained so
+        // the WAV output stays deterministic.
+        // ~802 silent samples per frame (48 kHz / ~59.73 Hz).
+        while (ring.pending() < (uint32_t)(cpu.cycles / 350ull)) ring.push(0);
     }
+    res.cycles = cpu.cycles;
+    res.frames = res.cycles / (uint64_t)Ppu::kFrameCycles;
+
+    // Framebuffer: the PPU's 240x160 RGB555 words (Step 06).
+    res.fb.assign(ppu.fb(), ppu.fb() + FB_W * FB_H);
 
     ring.drain(res.audio);
     trace.close();
