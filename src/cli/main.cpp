@@ -1,7 +1,11 @@
-// Headless GBA driver (Step 02 will extend: --trace, --png, --wav, goldens).
+// Headless GBA driver. Step 02: --trace, --png, --wav + golden-test hooks.
 #include "gba.h"
+#define STB_IMAGE_WRITE_IMPLEMENTATION
+#include "stb_image_write.h"
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
+#include <fstream>
 #include <string>
 
 static void usage() {
@@ -15,8 +19,44 @@ static void usage() {
         "      --rom <path>      ROM file to run (required)\n"
         "      --frames <N>      number of frames to run (default 60)\n"
         "      --max-cycles <N>  cycle budget (overrides frames-based budget)\n"
-        "      --dump-ewram      EWRAM wiring self-test\n"
-        "  (Step 02 adds: --trace, --png, --wav)\n");
+        "      --dump-ewram      scripted EWRAM self-test through the Bus\n"
+        "      --trace <path>    write access/instruction trace log\n"
+        "      --png <path>      write framebuffer as 240x160 PNG\n"
+        "      --wav <path>      write audio ring as 48 kHz mono 16-bit WAV\n");
+}
+
+// BGR555 (GBA framebuffer word) -> RGB888 triple.
+static inline void bgr555_to_rgb888(uint32_t v, uint8_t* dst) {
+    uint32_t b5 = v & 0x1Fu;
+    uint32_t g5 = (v >> 5) & 0x1Fu;
+    uint32_t r5 = (v >> 10) & 0x1Fu;
+    dst[0] = (uint8_t)((r5 << 3) | (r5 >> 2));
+    dst[1] = (uint8_t)((g5 << 3) | (g5 >> 2));
+    dst[2] = (uint8_t)((b5 << 3) | (b5 >> 2));
+}
+
+static bool writePng(const std::string& path, const std::vector<uint32_t>& fb) {
+    static std::vector<uint8_t> rgb;
+    rgb.resize(fb.size() * 3);
+    for (size_t i = 0; i < fb.size(); i++)
+        bgr555_to_rgb888(fb[i], &rgb[i * 3]);
+    return stbi_write_png(path.c_str(), 240, 160, 3, rgb.data(), 240 * 3) != 0;
+}
+
+static bool writeWav(const std::string& path, const std::vector<int16_t>& samples) {
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    if (!f) return false;
+    const uint32_t rate = 48000;
+    const uint32_t dataSize = (uint32_t)samples.size() * 2;
+    const uint32_t chunkSize = 36 + dataSize;
+    auto u32le = [&](uint32_t v) { f.put(v & 0xFF); f.put((v >> 8) & 0xFF); f.put((v >> 16) & 0xFF); f.put((v >> 24) & 0xFF); };
+    auto u16le = [&](uint16_t v) { f.put(v & 0xFF); f.put((v >> 8) & 0xFF); };
+    f.write("RIFF", 4); u32le(chunkSize); f.write("WAVE", 4);
+    f.write("fmt ", 4); u32le(16); u16le(1); u16le(1); u32le(rate);
+    u32le(rate * 2); u16le(2); u16le(16);
+    f.write("data", 4); u32le(dataSize);
+    for (int16_t s : samples) { u16le((uint16_t)s); }
+    return f.good();
 }
 
 int main(int argc, char** argv) {
@@ -29,10 +69,13 @@ int main(int argc, char** argv) {
             return argv[++i];
         };
         if (a == "-h" || a == "--help") { usage(); return 0; }
-        else if (a == "--rom")       { cfg.romPath = need("--rom"); haveRom = true; }
-        else if (a == "--frames")    { cfg.frames = (uint32_t)std::stoul(need("--frames")); }
-        else if (a == "--max-cycles"){ cfg.maxCycles = (uint32_t)std::stoul(need("--max-cycles")); }
-        else if (a == "--dump-ewram"){ cfg.dumpEwram = true; }
+        else if (a == "--rom")        { cfg.romPath = need("--rom"); haveRom = true; }
+        else if (a == "--frames")     { cfg.frames = (uint32_t)std::stoul(need("--frames")); }
+        else if (a == "--max-cycles") { cfg.maxCycles = (uint32_t)std::stoul(need("--max-cycles")); }
+        else if (a == "--dump-ewram") { cfg.dumpEwram = true; }
+        else if (a == "--trace")      { cfg.tracePath = need("--trace"); }
+        else if (a == "--png")        { cfg.pngPath = need("--png"); }
+        else if (a == "--wav")        { cfg.wavPath = need("--wav"); }
         else { std::fprintf(stderr, "error: unknown option '%s'\n", a.c_str()); usage(); return 2; }
     }
     if (!haveRom) { std::fprintf(stderr, "error: --rom is required\n"); usage(); return 2; }
@@ -40,7 +83,25 @@ int main(int argc, char** argv) {
     gba::Result res;
     int rc = gba::gba_run(cfg, res);
     if (rc != 0) return rc;
-    std::printf("ran %llu frames, %llu cycles, ROM=%s\n",
+
+    if (!cfg.pngPath.empty()) {
+        if (!writePng(cfg.pngPath, res.fb)) {
+            std::fprintf(stderr, "error: cannot write PNG '%s'\n", cfg.pngPath.c_str());
+            return 3;
+        }
+    }
+    if (!cfg.wavPath.empty()) {
+        if (!writeWav(cfg.wavPath, res.audio)) {
+            std::fprintf(stderr, "error: cannot write WAV '%s'\n", cfg.wavPath.c_str());
+            return 3;
+        }
+    }
+
+    std::printf("ran %llu frames, %llu cycles, ROM=%s",
                 (unsigned long long)res.frames, (unsigned long long)res.cycles, cfg.romPath.c_str());
+    if (!cfg.tracePath.empty()) std::printf(", trace=%s", cfg.tracePath.c_str());
+    if (!cfg.pngPath.empty())   std::printf(", png=%s (240x160 fb)", cfg.pngPath.c_str());
+    if (!cfg.wavPath.empty())   std::printf(", wav=%s (%zu samples)", cfg.wavPath.c_str(), res.audio.size());
+    std::printf("\n");
     return 0;
 }

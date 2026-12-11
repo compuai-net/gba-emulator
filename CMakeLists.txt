@@ -20,6 +20,8 @@ target_include_directories(gba_core PUBLIC include src)
 # --- gba_cli: headless driver ---
 add_executable(gba_cli src/cli/main.cpp)
 target_link_libraries(gba_cli PRIVATE gba_core)
+# vendored stb_image_write lives in tools/
+target_include_directories(gba_cli PRIVATE tools)
 
 # --- gba_gui: placeholder until Step 14 ---
 add_executable(gba_gui src/gui/main.cpp)

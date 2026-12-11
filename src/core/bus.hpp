@@ -7,7 +7,7 @@
 namespace gba {
 
 // MMIO/trace callback: (addr, value, size, pc)
-using MemTraceFn = std::function<void(uint32_t addr, uint32_t val, int size, uint32_t pc)>;
+using MemTraceFn = std::function<void(uint32_t addr, uint32_t val, int size, uint32_t pc, bool isWrite)>;
 
 class Bus {
 public:
@@ -41,7 +41,7 @@ private:
     std::vector<uint8_t> rom_;
     MemTraceFn traceFn_;
 
-    void traceMem(uint32_t a, uint32_t v, int s, uint32_t pc);
+    void traceMem(uint32_t a, uint32_t v, int s, uint32_t pc, bool isWrite);
     bool inMmio(uint32_t a) const { return a >= 0x04000000 && a < 0x06000000; }
 };
 

@@ -1,21 +1,39 @@
 #!/usr/bin/env bash
-# Runs gba_cli over every ROM in tests/roms/. Non-zero exit on failure.
+# Runs gba_cli over every ROM in tests/roms/ and verifies golden outputs
+# (trace log, PNG, WAV) byte-for-byte. RECORD=1 re-records the goldens.
 set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 CLI="${CLI:-$ROOT/build/gba_cli}"
 FRAMES="${FRAMES:-10}"
+GOLDEN="$ROOT/tests/golden"
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
 fail=0
 if [ ! -x "$CLI" ]; then echo "run-tests: gba_cli not found at $CLI (build first)"; exit 2; fi
 shopt -s nullglob
 for rom in "$ROOT"/tests/roms/*.gba; do
-  name=$(basename "$rom")
+  name="$(basename "$rom" .gba)"
   echo "== $name =="
-  if "$CLI" --rom "$rom" --frames "$FRAMES"; then
-    echo "   PASS"
+  if "$CLI" --rom "$rom" --frames "$FRAMES" --dump-ewram \
+       --trace "$TMP/$name.trace.log" --png "$TMP/$name.png" --wav "$TMP/$name.wav"; then
+    for ext in trace.log png wav; do
+      g="$GOLDEN/$name.$ext"
+      if [ "${RECORD:-0}" = "1" ]; then
+        cp "$TMP/$name.$ext" "$g"
+        echo "   recorded $name.$ext"
+      elif [ -f "$g" ]; then
+        if cmp -s "$TMP/$name.$ext" "$g"; then
+          echo "   golden $name.$ext OK"
+        else
+          echo "   golden $name.$ext MISMATCH"; fail=1
+        fi
+      else
+        echo "   no golden for $name.$ext (run RECORD=1 scripts/run-tests.sh)"; fail=1
+      fi
+    done
   else
-    echo "   FAIL"
-    fail=1
+    echo "   RUN FAIL"; fail=1
   fi
 done
 if [ "$fail" -ne 0 ]; then echo "run-tests: FAILURES"; exit 1; fi
-echo "run-tests: all ROMs OK"
+echo "run-tests: all ROMs OK (golden-verified)"

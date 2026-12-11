@@ -15,8 +15,8 @@ bool Bus::loadRom(const std::string& path) {
     return size > 0;
 }
 
-void Bus::traceMem(uint32_t a, uint32_t v, int s, uint32_t pc) {
-    if (traceFn_) traceFn_(a, v, s, pc);
+void Bus::traceMem(uint32_t a, uint32_t v, int s, uint32_t pc, bool isWrite) {
+    if (traceFn_) traceFn_(a, v, s, pc, isWrite);
 }
 
 // Open-bus value: what floating/unimplemented reads typically return.
@@ -50,7 +50,7 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc) {
         v = romPtr()[ROM_IDX];
     }
     // BIOS 0x00000000 / open bus regions: 0 for now.
-    traceMem(a, v, 4, pc);
+    traceMem(a, v, 4, pc, false);
     return v;
 }
 
@@ -72,7 +72,7 @@ uint16_t Bus::read16(uint32_t a, uint32_t pc) {
         uint32_t idx = ROM_IDX;
         v = (uint16_t)(romPtr()[idx] | (romPtr()[(idx + 1) % (uint32_t)(romSize() ? romSize() : 1)] << 8));
     }
-    traceMem(a, v, 2, pc);
+    traceMem(a, v, 2, pc, false);
     return v;
 }
 
@@ -93,7 +93,7 @@ uint8_t Bus::read8(uint32_t a, uint32_t pc) {
     } else if (IS_ROM) {
         v = romPtr()[ROM_IDX];
     }
-    traceMem(a, v, 1, pc);
+    traceMem(a, v, 1, pc, false);
     return v;
 }
 
@@ -112,7 +112,7 @@ void Bus::write32(uint32_t a, uint32_t v, uint32_t pc) {
         memcpy(oam_ + (a & 0x3FF), &v, 4);
     }
     // ROM writes: ignored (no flash logic yet, Step 11).
-    traceMem(a, v, 4, pc);
+    traceMem(a, v, 4, pc, true);
 }
 
 void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
@@ -129,7 +129,7 @@ void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
     } else if (IS_OAM) {
         memcpy(oam_ + (a & 0x3FF), &v, 2);
     }
-    traceMem(a, v, 2, pc);
+    traceMem(a, v, 2, pc, true);
 }
 
 void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
@@ -148,7 +148,7 @@ void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
     } else if (IS_OAM) {
         oam_[a & 0x3FF] = v;
     }
-    traceMem(a, v, 1, pc);
+    traceMem(a, v, 1, pc, true);
 }
 
 } // namespace gba
