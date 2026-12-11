@@ -39,6 +39,25 @@ if [ -x "$CPUTESTS" ]; then
   # stale golden somehow matched.
   if ! "$CPUTESTS" > /dev/null; then echo "run-tests: gba_cpu_tests FAILED"; fail=1; fi
 fi
+# Step 05: Thumb-mode + Exceptions acceptance harness (golden-verified).
+THUMBT="$ROOT/build/gba_cpu_thumb_tests"
+THUMB_GOLDEN="$GOLDEN/cpu_thumb.txt"
+if [ -x "$THUMBT" ]; then
+  echo "== gba_cpu_thumb_tests (Thumb CPU + exceptions) =="
+  if [ "${RECORD:-0}" = "1" ]; then
+    "$THUMBT" > "$TMP/cpu_thumb.txt" && cp "$TMP/cpu_thumb.txt" "$THUMB_GOLDEN" \
+      && echo "   recorded cpu_thumb.txt"
+  elif [ -f "$THUMB_GOLDEN" ]; then
+    if "$THUMBT" | cmp -s - "$THUMB_GOLDEN"; then
+      echo "   golden cpu_thumb.txt OK"
+    else
+      echo "   golden cpu_thumb.txt MISMATCH"; "$THUMBT" | diff - "$THUMB_GOLDEN" | head -40; fail=1
+    fi
+  else
+    echo "   no golden for cpu_thumb.txt (run RECORD=1 scripts/run-tests.sh)"; fail=1
+  fi
+  if ! "$THUMBT" > /dev/null; then echo "run-tests: gba_cpu_thumb_tests FAILED"; fail=1; fi
+fi
 shopt -s nullglob
 for rom in "$ROOT"/tests/roms/*.gba; do
   name="$(basename "$rom" .gba)"

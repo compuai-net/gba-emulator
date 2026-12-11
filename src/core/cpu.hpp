@@ -4,26 +4,66 @@
 
 namespace gba {
 
-// ARM7TDMI CPU state + ARM-mode interpreter (Step 04).
+// ARM7TDMI CPU state + ARM-mode and Thumb-mode interpreters (Steps 04/05).
 //
 // PC model: r[15] is maintained as (address of the instruction being executed)
 // + 8, matching ARM pipeline semantics. The interpreter fetches from r[15]-8,
 // computes an explicit `next` fetch address for branches / PC writes, and on
 // exit stores r[15] = next + 8. Instructions that read PC observe r[15].
+// Thumb note: real Thumb PC = addr+4; here r[15] still == addr+8, so Thumb
+// PC-relative operands use (r[15]-4) == addr+4.
 //
-// Encoding provenance: the host `as` is x86-only, so ARM encodings were derived
-// with keystone-engine 0.9.2 + capstone 5.0.7 (installed under /workspace) and
-// cross-checked by round-trip disassembly. Where the two tools agree we match
-// them. NOTHING here is verified against real ARM hardware -- see WORKSTATE.md;
-// the multiply field mapping and the MRS/MSR/SWP "misc" discriminators are
-// keystone-derived and explicitly flagged for Step 13 compatibility testing.
+// Encoding provenance: the host `as` is x86-only, so ARM/Thumb encodings were
+// derived with keystone-engine 0.9.2 + capstone 5.0.7 (installed under
+// /workspace) and cross-checked by round-trip disassembly. Where the two tools
+// agree we match them. NOTHING here is verified against real ARM hardware --
+// see WORKSTATE.md; the multiply field mapping, the MRS/MSR/SWP "misc"
+// discriminators, the Thumb DP flag details, the BL imm11-only decode and the
+// LSR/ASR imm5==0 behaviour are keystone/capstone-derived and explicitly
+// flagged for Step 13 compatibility testing.
 struct Cpu {
     uint32_t r[16] = {};      // r13=sp r14=lr r15=pc (r15 == fetch_addr + 8)
     uint32_t cpsr = 0xD3;     // N/Z/C/V clear, SVC mode (0x13), IRQ+FIQ masked
-    bool thumb = false;       // T state (Step 05 implements Thumb; BX sets this)
+    bool thumb = false;       // T state; BX / exceptions / SPSR-restore set this
 
     Bus* bus = nullptr;
     uint64_t cycles = 0;
+
+    // --- Step 05: processor modes -----------------------------------------
+    // CPSR mode field is bits[4:0]. GBA/ARMv4 modes:
+    enum : int { MODE_USR = 0x10, MODE_FIQ = 0x11, MODE_IRQ = 0x12,
+                MODE_SVC = 0x13, MODE_ABT = 0x17, MODE_UND = 0x1B };
+    int mode() const { return cpsr & 0x1F; }
+    void setMode(int m) { cpsr = (cpsr & ~0x1Fu) | (uint32_t)m; }
+    // Bank index for the per-mode SPSR array: USR=0 (no real bank), FIQ=1,
+    // IRQ=2, SVC=3, ABT=4, UND=5. Unknown modes fall back to 0.
+    static int bankIdx(int m);
+    uint32_t spsrBank[6] = {};   // SPSR per banked mode (saved CPSR on entry)
+
+    // --- Step 05: interrupt master enable + EI delay (gboy lesson) --------
+    bool ime = false;            // GBA master enable (internal; no MMIO bit)
+    bool eiPending = false;      // ei() raises ime at the NEXT instruction boundary
+    void ei();                   // schedule delayed IME raise
+    void di();                   // clear IME and cancel a pending ei()
+    // IRQ dispatch at an instruction boundary. Returns true when an exception
+    // was taken. Requires ime && !(cpsr.I). IE/IF read from MMIO (0x04000200 /
+    // 0x04000202, GBATEK). All IRQ bits share vector 0x18 (lowest bit = highest
+    // priority, but the vector is fixed).
+    bool pollIrq(Bus& bus);
+
+    // Exception vectors live at vectorBase + {SWI 0x08, IRQ 0x18, FIQ 0x1C}.
+    // Real hardware: vectorBase == 0 (BIOS at 0x00000000). Test hook: the
+    // harness points vectorBase at EWRAM and installs a handler there.
+    uint32_t vectorBase = 0x00000000u;
+
+    // Take an exception: save CPSR into the NEW mode's SPSR (with the T bit
+    // carried in CPSR bit 24 -- emulator convention), switch mode, force ARM
+    // state (thumb=false, T=0), write the banked LR, jump to `vector`.
+    void enterException(uint32_t vector, int newMode, bool setI, bool setF,
+                        uint32_t retAddr);
+    // Exception return helper: a MOVS/SUBS that writes PC in a banked mode
+    // restores CPSR from that mode's SPSR (and re-syncs the thumb flag).
+    void restoreCpsrOnReturn();
 
     // CPSR condition-flag helpers.
     bool flagN() const { return (cpsr >> 31) & 1; }
@@ -43,9 +83,9 @@ struct Cpu {
     void reset(uint32_t romBase);
 
     // returns cycles consumed by this instruction
-    uint32_t step();          // dispatch on thumb flag
-    uint32_t stepArm();       // full ARM-mode interpreter (Step 04)
-    uint32_t stepThumb();     // stub until Step 05
+    uint32_t step();          // boundary (IRQ poll + EI delay) then dispatch
+    uint32_t stepArm();       // full ARM-mode interpreter (Step 04 + SWI)
+    uint32_t stepThumb();     // full 16-bit Thumb interpreter (Step 05)
 
     // helper hooks for tracing
     void (*traceInstr)(uint32_t pc, uint32_t raw, const uint32_t* r, uint32_t cpsr);

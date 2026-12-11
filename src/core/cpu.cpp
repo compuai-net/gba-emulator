@@ -85,9 +85,71 @@ void Cpu::reset(uint32_t romBase) {
     cycles = 0;
     r[13] = 0x03007F00u;         // sp: top of EWRAM (documented choice)
     r[15] = romBase + 8;         // GBA boot: PC starts past the vector table
+    ime = false;                  // fresh interrupt state (handRun reuses one
+    eiPending = false;            // Cpu -- reset() must clear it, else a prior
+}                                 // case's ime leaks into the next one)
+
+// ---------------- Step 05: instruction-boundary semantics ------------------
+// Every instruction boundary: (1) dispatch a pending IRQ if IME is set and
+// CPSR.I is clear, (2) apply a deferred ei() raise, (3) execute one instruction.
+// The EI-delay models the gboy lesson: ei() does not raise IME until the NEXT
+// boundary, so an IRQ requested during/before that boundary is delivered one
+// boundary late (matches the observed gboy behaviour the plan calls out).
+uint32_t Cpu::step() {
+    if (pollIrq(*bus)) { cycles += 3; return 3; }   // exception entry cost (documented choice)
+    if (eiPending) { eiPending = false; ime = true; }
+    return thumb ? stepThumb() : stepArm();
 }
 
-uint32_t Cpu::step() { return thumb ? stepThumb() : stepArm(); }
+// ---------------- Step 05: processor modes / banking -----------------------
+int Cpu::bankIdx(int m) {
+    switch (m) {
+        case MODE_FIQ: return 1;
+        case MODE_IRQ: return 2;
+        case MODE_SVC: return 3;
+        case MODE_ABT: return 4;
+        case MODE_UND: return 5;
+        default:        return 0;   // USR (0x10) and anything else -> slot 0
+    }
+}
+
+void Cpu::ei() { eiPending = true; }
+void Cpu::di() { eiPending = false; ime = false; }
+
+// IRQ dispatch. IE=0x04000200, IF=0x04000202 (GBATEK, IF write-1-to-clear).
+// All GBA IRQ sources share the single 0x18 vector; the handler is expected to
+// acknowledge (clear) the IF bit it services. LR_irq = (not-yet-executed addr)+4.
+bool Cpu::pollIrq(Bus& bus) {
+    if (!ime) return false;
+    if (cpsr & 0x80u) return false;                 // CPSR.I masks IRQ
+    uint32_t ie = bus.read16(0x04000200u, 0, false);
+    uint32_t iflg = bus.read16(0x04000202u, 0, false);
+    if ((ie & iflg) == 0) return false;
+    uint32_t notExecuted = r[15] - 8;               // the instruction about to run
+    enterException(vectorBase + 0x18u, MODE_IRQ, /*setI*/true, /*setF*/false,
+                   notExecuted + 4);
+    return true;
+}
+
+void Cpu::enterException(uint32_t vector, int newMode, bool setI, bool setF,
+                        uint32_t retAddr) {
+    uint32_t saved = cpsr;
+    if (thumb) saved |= (1u << 24); else saved &= ~(1u << 24);  // T-bit convention
+    spsrBank[bankIdx(newMode)] = saved;             // SPSR of the NEW mode
+    setMode(newMode);
+    cpsr &= ~(1u << 24);                             // T=0 (ARM state on entry)
+    if (setI) cpsr |= 0x80u;
+    if (setF) cpsr |= 0x40u;
+    thumb = false;
+    r[14] = retAddr;
+    r[15] = vector + 8;                              // fetch resumes at `vector`
+}
+
+void Cpu::restoreCpsrOnReturn() {
+    uint32_t v = spsrBank[bankIdx(mode())];
+    cpsr = v;
+    thumb = (v >> 24) & 1;                           // re-sync T state
+}
 
 // ---------------- data-processing ALU --------------------------------------
 // op = bits[24:21]. Arithmetic ops set *carryOut/*overflowOut; logical/shift
@@ -188,6 +250,7 @@ uint32_t Cpu::stepArm() {
     uint32_t w = bus->read32(addr, addr, false);   // fetch, trace-bypassed
     uint32_t next = addr + 4;
     uint32_t cost = 1;
+    bool exceptionTaken = false;
 
     if (traceInstr) traceInstr(addr, w, r, cpsr);
 
@@ -341,17 +404,30 @@ uint32_t Cpu::stepArm() {
                 if (!P) r[rnIdx] = U ? rn + offset : rn - offset;
                 else if (Wb) r[rnIdx] = memAddr;
                 cost = 2;
-            } else if (((w >> 16) & 0xF) == 0xF && b7_4 == 0) {
-                uint32_t rd = (w >> 12) & 0xF;                    // MRS Rd, cpsr/spsr
-                r[rd] = cpsr;                                     // spsr not modeled yet
+            } else if (((w >> 24) & 0xF) == 0x1 && !((w >> 23) & 1) && !((w >> 21) & 1) &&
+                       !((w >> 20) & 1) && ((w >> 16) & 0xF) == 0xF && ((w >> 4) & 0xFF) == 0) {
+                // MRS Rd, cpsr  (0xE10F0000 | Rd; keystone-verified).  Strict pattern:
+                // the old loose check (bits[19:16]==F && bits[7:4]==0) stole MOV-family
+                // forms with Rn=15 (e.g. `mov r0, pc`-style encodings).  Note: the
+                // encoding of `tst pc, r0` collides bit-identically (UNPREDICTABLE on
+                // real ARM); MRS wins here.  spsr reads not modeled (Step 05).
+                uint32_t rd = (w >> 12) & 0xF;
+                r[rd] = cpsr;
                 cost = 1;
-            } else if (((w >> 12) & 0xF) == 0xF && b7_4 == 0) {
-                uint32_t rm = w & 0xF;                            // MSR cpsr_fc, Rm
+            } else if (((w >> 24) & 0xF) == 0x1 && !((w >> 23) & 1) && ((w >> 21) & 1) &&
+                       !((w >> 20) & 1) && ((w >> 12) & 0xF) == 0xF && ((w >> 4) & 0xFF) == 0) {
+                // MSR cpsr_fc, Rm  (keystone-verified: cpsr_c=0xE121F000,
+                // cpsr=0xE129F000, spsr_c=0xE161F000; bit22=1 selects spsr).
+                // The old loose check (Rd-field==F && bits[7:4]==0) stole
+                // `movs pc, lr` (0xE1B0F00E) and `mov pc, r0` -- Step 05 bug:
+                // exception returns never restored the CPSR.  spsr writes are
+                // ignored (not modeled).  Field-mask approximation kept from Step 04.
+                uint32_t rm = w & 0xF;
                 uint32_t maskField = (w >> 16) & 0xF;
                 uint32_t mask = 0;
                 if (maskField & 1) mask |= 0xF0000000u;           // c (flags) approx
                 if (maskField & 2) mask |= 0x00000030u;           // x (mode/T) approx
-                cpsr = (cpsr & ~mask) | (r[rm] & mask);
+                if (!((w >> 22) & 1)) cpsr = (cpsr & ~mask) | (r[rm] & mask);
                 cost = 1;
             } else {
                 // fall through: register data-processing with bits[27:24]==0001
@@ -372,9 +448,19 @@ uint32_t Cpu::stepArm() {
                     else if (op <= 0b0111 || op >= 0b1010) setFlags(n, z, cOut, vOut);
                     else setFlags(n, z, shifterCarry, flagV());
                 }
-                if (rd == 15 && !flagsOnly) next = result;
+                if (rd == 15 && !flagsOnly) {
+                    if (s && mode() != MODE_USR) restoreCpsrOnReturn();  // MOVS PC,lr
+                    next = result;
+                }
                 cost = 1 + (s ? 1 : 0);
             }
+        }
+        else if (b27_24 == 0xE) {
+            // ================= SWI / SVC (Step 05) =================
+            // Software interrupt -> SVC exception. LR_svc = addr + 4.
+            enterException(vectorBase + 0x08u, MODE_SVC, false, false, addr + 4);
+            exceptionTaken = true;
+            cost = 1;
         }
         else {
             // ================= data processing =================
@@ -392,23 +478,344 @@ uint32_t Cpu::stepArm() {
                 else if (op <= 0b0111 || op >= 0b1010) setFlags(n, z, cOut, vOut);
                 else setFlags(n, z, shifterCarry, flagV());
             }
-            if (rd == 15 && !flagsOnly) next = result;   // PC write -> branch
+            if (rd == 15 && !flagsOnly) {
+                if (s && mode() != MODE_USR) restoreCpsrOnReturn();      // MOVS PC,lr
+                next = result;
+            }
             cost = 1 + (s ? 1 : 0);
         }
     }
 
-    r[15] = next + 8;
+    if (!exceptionTaken) r[15] = next + 8;
     cycles += cost;
     return cost;
 }
 
+// ---------------- Thumb-mode interpreter (Step 05) -------------------------
+// 16-bit ARMv4T Thumb only (the GBA has no Thumb-2). Encodings derived with
+// keystone-engine 0.9.2 + capstone 5.0.7 and round-trip verified; keystone's
+// default wide (Thumb-2) forms are NOT used. PC model: r[15] == addr + 8, so
+// the real Thumb PC (addr + 4) is r[15] - 4.
 uint32_t Cpu::stepThumb() {
-    // Step 05 implements Thumb. Reached only if a BX switched to Thumb.
-    uint32_t addr = r[15] - 8;
-    if (traceInstr) traceInstr(addr, 0, r, cpsr);
-    r[15] = addr + 4 + 8;
-    cycles += 1;
-    return 1;
+    uint32_t addr = r[15] - 8;                     // address of this halfword
+    uint32_t hw = bus->read16(addr, addr, false);  // fetch, trace-bypassed
+    uint32_t next = addr + 2;
+    uint32_t cost = 1;
+    bool exceptionTaken = false;
+    if (traceInstr) traceInstr(addr, hw, r, cpsr);
+
+    const uint32_t pcBase = r[15] - 4;             // real Thumb PC = addr + 4
+    auto ovfSub = [](uint32_t a, uint32_t b, uint32_t res) {
+        return (((a ^ b) & 0x80000000u) != 0) && (((a ^ res) & 0x80000000u) != 0);
+    };
+
+    uint32_t op11 = hw >> 11;                      // bits[15:11]
+
+    // ---- MOV imm8 (00100): flags unchanged ----
+    if ((hw & 0xF800) == 0x2000) {
+        r[(hw >> 8) & 7] = hw & 0xFF;
+    }
+    // ---- CMP imm8 (00101): Rn - imm8, flags ----
+    else if ((hw & 0xF800) == 0x2800) {
+        uint32_t rn = (hw >> 8) & 7, imm = hw & 0xFF;
+        uint32_t a = r[rn], res = a - imm;
+        setFlags((res >> 31) & 1, res == 0, a >= imm, ovfSub(a, imm, res));
+    }
+    // ---- ADD imm8 (00110): Rd + imm8 (N/Z set; C/V kept -- capstone shows
+    //      "adds"; narrow-form flag detail flagged for Step 13) ----
+    else if ((hw & 0xF800) == 0x3000) {
+        uint32_t rd = (hw >> 8) & 7, imm = hw & 0xFF;
+        uint32_t res = r[rd] + imm;
+        setFlags((res >> 31) & 1, res == 0, flagC(), flagV());
+        r[rd] = res;
+    }
+    // ---- SUB imm8 (00111): Rd - imm8, flags ----
+    else if ((hw & 0xF800) == 0x3800) {
+        uint32_t rd = (hw >> 8) & 7, imm = hw & 0xFF;
+        uint32_t a = r[rd], res = a - imm;
+        setFlags((res >> 31) & 1, res == 0, a >= imm, ovfSub(a, imm, res));
+        r[rd] = res;
+    }
+    // ---- LSL/LSR/ASR imm5 (op11 = 00000/00001/00010) ----
+    else if (op11 <= 2) {
+        uint32_t type = op11, imm5 = (hw >> 6) & 0x1F, rn = (hw >> 3) & 7, rd = hw & 7;
+        uint32_t val = r[rn];
+        uint32_t carry;
+        if (type == 0) {            // LSL
+            if (imm5 == 0) { carry = flagC(); }
+            else if (imm5 >= 32) { carry = 0; val = 0; }
+            else { carry = (val >> (32 - imm5)) & 1; val <<= imm5; }
+        } else if (type == 1) {     // LSR
+            if (imm5 == 0) { carry = flagC(); }
+            else if (imm5 >= 32) { carry = 0; val = 0; }
+            else { carry = (val >> (imm5 - 1)) & 1; val >>= imm5; }
+        } else {                    // ASR
+            if (imm5 == 0) { carry = flagC(); }
+            else if (imm5 >= 32) { carry = (val >> 31) & 1; val = (val & 0x80000000u) ? 0xFFFFFFFFu : 0; }
+            else { carry = (val >> (imm5 - 1)) & 1; val = (uint32_t)((int32_t)val >> imm5); }
+        }
+        r[rd] = val;
+        setFlags((val >> 31) & 1, val == 0, carry, flagV());
+    }
+    // ---- ADD/SUB reg (00011): 0x1800=ADD, 0x1A00=SUB; Rdn = Rdn (+-) Rm ----
+    else if ((hw & 0xFE00) == 0x1800 || (hw & 0xFE00) == 0x1A00) {
+        bool sub = (hw & 0x0200) != 0;             // bit9 selects SUB
+        uint32_t rm = (hw >> 6) & 7, rdn = hw & 7;
+        uint32_t a = r[rdn], b = r[rm], res; bool c, v;
+        if (!sub) {
+            uint64_t t = (uint64_t)a + b;
+            res = (uint32_t)t; c = (t >> 32) & 1;
+            v = (((a ^ b) & 0x80000000u) == 0) && (((a ^ res) & 0x80000000u) != 0);
+        } else {
+            res = a - b; c = (a >= b); v = ovfSub(a, b, res);
+        }
+        r[rdn] = res;
+        setFlags((res >> 31) & 1, res == 0, c, v);
+    }
+    // ---- 0x4000-0x47FF group ----
+    else if (op11 == 8) {
+        if (hw < 0x4400) {
+            // misc ops: Rdn = Rdn op Rm (op = bits[9:6]); all set flags.
+            uint32_t op = (hw >> 6) & 0xF, rm = (hw >> 3) & 7, rdn = hw & 7;
+            uint32_t a = r[rdn], b = r[rm], res = a;
+            bool c = flagC(), v = flagV();          // logical/MUL leave C/V untouched
+            switch (op) {
+                case 0:  res = a & b; break;                       // AND (N/Z)
+                case 1:  res = a ^ b; break;                       // EOR (N/Z)
+                case 2: { uint32_t n = b & 0xFF;                   // LSL (by Rm)
+                          if (n == 0) { res = a; }
+                          else if (n >= 32) { res = 0; c = 0; }
+                          else { c = (a >> (32 - n)) & 1; res = a << n; } break; }
+                case 3: { uint32_t n = b & 0xFF;                   // LSR
+                          if (n == 0) { res = a; }
+                          else if (n >= 32) { res = 0; c = 0; }
+                          else { c = (a >> (n - 1)) & 1; res = a >> n; } break; }
+                case 4: { uint32_t n = b & 0xFF;                   // ASR
+                          if (n == 0) { res = a; }
+                          else if (n >= 32) { c = (a >> 31) & 1; res = (a & 0x80000000u) ? 0xFFFFFFFFu : 0; }
+                          else { c = (a >> (n - 1)) & 1; res = (uint32_t)((int32_t)a >> n); } break; }
+                case 5: { uint64_t t = (uint64_t)a + b + (c ? 1 : 0);  // ADC
+                          res = (uint32_t)t; c = (t >> 32) & 1;
+                          v = (((a ^ b) & 0x80000000u) == 0) && (((a ^ res) & 0x80000000u) != 0); break; }
+                case 6: { uint32_t bb = b + (c ? 0u : 1u); uint64_t t = (uint64_t)a - bb;  // SBC
+                          res = (uint32_t)t; c = ((uint64_t)a >= bb);
+                          v = (((a ^ b) & 0x80000000u) != 0) && (((a ^ res) & 0x80000000u) != 0); break; }
+                case 7: { uint32_t n = b & 31;                     // ROR
+                          if (n == 0) { res = a; c = (a >> 31) & 1; }
+                          else { c = (a >> (n - 1)) & 1; res = (a >> n) | (a << (32 - n)); } break; }
+                case 8:  res = a & b; break;                       // TST (flags-only)
+                case 9:  res = 0u - b; c = (0u >= b); v = ovfSub(0u, b, res); break;  // NEG/RSB
+                case 10: res = a - b; c = (a >= b); v = ovfSub(a, b, res); break;     // CMP (flags-only)
+                case 11: { uint64_t t = (uint64_t)a + b; res = (uint32_t)t;  // CMN
+                           c = (t >> 32) & 1; v = (((a ^ b) & 0x80000000u) == 0) && (((a ^ res) & 0x80000000u) != 0); break; }
+                case 12: res = a | b; break;                       // ORR (N/Z)
+                case 13: res = a * b; break;                       // MUL (N/Z only)
+                case 14: res = a & ~b; break;                      // BIC (N/Z)
+                case 15: res = ~b; break;                          // MVN (N/Z)
+            }
+            bool flagOnly = (op == 8 || op == 10 || op == 11);
+            if (!flagOnly) r[rdn] = res;
+            setFlags((res >> 31) & 1, res == 0, c, v);
+        }
+        else if ((hw >> 8) == 0x44 || (hw >> 8) == 0x45) {
+            // ADD (register): Rd = Rd + Rm; H = bit7 selects a high destination.
+            // (Best-effort encoding; not covered by the Step-05 table -- Step 13.)
+            uint32_t H = (hw >> 7) & 1, rm = (hw >> 3) & 0xF, rd = hw & 7;
+            uint32_t dst = H ? (8 + rd) : rd;
+            r[dst] = r[dst] + r[rm];
+        }
+        else if ((hw >> 8) == 0x46) {
+            // MOV (register), Rm 0-15 (incl PC/LR): Rd = Rm
+            uint32_t rm = (hw >> 3) & 0xF, rd = hw & 7;
+            r[rd] = r[rm];
+        }
+        else if ((hw >> 8) == 0x47 && !((hw >> 7) & 1)) {
+            // BX: switch instruction set; target = Rm & ~1, T = Rm bit0
+            uint32_t rm = (hw >> 3) & 0xF, target = r[rm] & ~1u;
+            thumb = (r[rm] & 1) != 0;
+            next = target;
+            cost = 2;
+        }
+        else if ((hw >> 8) == 0x47 && ((hw >> 7) & 1)) {
+            // BLX (register): link (LR = addr+2, Thumb return) + switch
+            uint32_t rm = (hw >> 3) & 0xF;
+            r[14] = addr + 2;
+            uint32_t target = r[rm] & ~1u;
+            thumb = (r[rm] & 1) != 0;
+            next = target;
+            cost = 2;
+        }
+        else {
+            cost = 1;   // undefined within 0x4000-0x47FF -> NOP
+        }
+    }
+    // ---- LDR literal (PC-relative) (01001): Rt = [PC&~3 + imm8*4] ----
+    else if ((hw & 0xF800) == 0x4800) {
+        uint32_t rt = (hw >> 8) & 7, imm8 = hw & 0xFF;
+        uint32_t base = (pcBase & ~3u) + imm8 * 4u;
+        r[rt] = bus->read32(base, addr, true);
+    }
+    // ---- LDR/STR [Rn, Rm] (0101x) ----
+    else if (op11 == 0xA || op11 == 0xB) {
+        uint32_t rm = (hw >> 6) & 7, rn = (hw >> 3) & 7, rt = hw & 7;
+        uint32_t base = r[rn] + r[rm];
+        uint32_t op = (hw >> 9) & 7;       // bits[11:9] select the transfer
+        switch (op) {
+            case 0: bus->write32(base, r[rt], addr); break;                         // 0x5000 STR
+            case 2: bus->write8(base, (uint8_t)(r[rt] & 0xFF), addr); break;        // 0x5400 STRB
+            case 3: { int8_t sb = (int8_t)bus->read8(base, addr);                    // 0x5600 LDRSB
+                      r[rt] = (uint32_t)(int32_t)sb; } break;
+            case 4: r[rt] = bus->read32(base, addr, true); break;                    // 0x5800 LDR
+            case 5: r[rt] = bus->read16(base, addr); break;                          // 0x5A00 LDRH
+            case 6: r[rt] = bus->read8(base, addr); break;                           // 0x5C00 LDRB
+            case 7: { int16_t sh = (int16_t)bus->read16(base, addr);                 // 0x5E00 LDRSH
+                      r[rt] = (uint32_t)(int32_t)sh; } break;
+            default: break;                                                          // 0x5200 unused
+        }
+        cost = 2;
+    }
+    // ---- LDR/STR [Rn, #imm5*4] (op11 12..17; kind=op11>>1: 6 word,7 byte,8 half) ----
+    else if (op11 >= 0xC && op11 <= 0x11) {
+        uint32_t imm5 = (hw >> 6) & 0x1F, rn = (hw >> 3) & 7, rt = hw & 7;
+        uint32_t base = r[rn] + imm5 * 4u;
+        uint32_t kind = op11 >> 1;            // 6=word, 7=byte, 8=half
+        bool isLoad = (op11 & 1) != 0;
+        if (!isLoad) {
+            if (kind == 7)     bus->write8(base, (uint8_t)(r[rt] & 0xFF), addr);
+            else if (kind == 8)bus->write16(base, (uint16_t)(r[rt] & 0xFFFF), addr);
+            else               bus->write32(base, r[rt], addr);
+        } else {
+            uint32_t val;
+            if (kind == 7)     val = bus->read8(base, addr);
+            else if (kind == 8)val = bus->read16(base, addr);
+            else               val = bus->read32(base, addr, true);
+            r[rt] = val;
+        }
+        cost = 2;
+    }
+    // ---- LDR/STR [SP, #imm8*4] (10010/10011) ----
+    else if ((hw & 0xF800) == 0x9000 || (hw & 0xF800) == 0x9800) {
+        uint32_t rt = (hw >> 8) & 7, imm8 = hw & 0xFF;
+        uint32_t base = r[13] + imm8 * 4u;
+        bool isLoad = (hw & 0x0800) != 0;
+        if (isLoad) r[rt] = bus->read32(base, addr, true);
+        else        bus->write32(base, r[rt], addr);
+        cost = 2;
+    }
+    // ---- ADD/SUB SP (0xB0xx) + PUSH (0xB4xx/0xB5xx) ----
+    else if (op11 == 0x16) {   // 0xB000-0xB7FF
+        uint32_t hi = (hw >> 8) & 0xFF;
+        if (hi == 0xB0) {      // ADD SP (bit7=0) / SUB SP (bit7=1)
+            bool sub = (hw >> 7) & 1;
+            uint32_t imm7 = hw & 0x7F;
+            r[13] = sub ? (r[13] - imm7 * 4u) : (r[13] + imm7 * 4u);
+        } else if (hi == 0xB4 || hi == 0xB5) {   // PUSH {Rlist[, lr]}
+            uint32_t M = (hw >> 8) & 1, Rlist = hw & 0xFF;
+            int n = 0; for (uint32_t m = Rlist; m; m >>= 1) n += (m & 1);
+            n += M ? 1 : 0;
+            uint32_t sp = r[13] - 4u * (uint32_t)n;
+            uint32_t cur = sp;
+            for (uint32_t reg = 0; reg < 8; reg++)
+                if (Rlist & (1u << reg)) { bus->write32(cur, r[reg], addr); cur += 4; }
+            if (M) { bus->write32(cur, r[14], addr); cur += 4; }
+            r[13] = sp;
+            cost = 1 + (uint32_t)n;
+        } else { cost = 1; }  // undefined -> NOP
+    }
+    // ---- POP (0xBCxx no pc / 0xBDev with pc): bit8 selects PC ----
+    else if (op11 == 0x17) {   // 0xB800-0xBFFF
+        uint32_t hi = (hw >> 8) & 0xFF;
+        if (hi != 0xBC && hi != 0xBD) { cost = 1; }   // undefined -> NOP
+        else {
+            uint32_t P = (hw >> 8) & 1, Rlist = hw & 0xFF;
+            int n = 0; for (uint32_t m = Rlist; m; m >>= 1) n += (m & 1);
+            uint32_t sp = r[13];
+            uint32_t cur = sp, pcVal = 0; bool pcIn = false;
+            for (uint32_t reg = 0; reg < 8; reg++)
+                if (Rlist & (1u << reg)) { uint32_t v = bus->read32(cur, addr, true); r[reg] = v; cur += 4; }
+            if (P) { pcVal = bus->read32(cur, addr, true); cur += 4; pcIn = true; }
+            r[13] = sp + 4u * (uint32_t)(n + (P ? 1 : 0));
+            if (pcIn) { next = pcVal; cost = 1 + (uint32_t)(n + 1); }
+            else cost = 1 + (uint32_t)n;
+        }
+    }
+    // ---- STMIA (11000) / LDMIA (11001) ----
+    else if (op11 == 0x18 || op11 == 0x19) {
+        bool load = (op11 == 0x19);
+        uint32_t rn = (hw >> 8) & 0x7, Rlist = hw & 0xFF;
+        uint32_t cur = r[rn];
+        int n = 0; for (uint32_t m = Rlist; m; m >>= 1) n += (m & 1);
+        uint32_t pcVal = 0; bool pcIn = false;
+        for (uint32_t reg = 0; reg < 8; reg++)
+            if (Rlist & (1u << reg)) {
+                if (load) { uint32_t v = bus->read32(cur, addr, true); r[reg] = v; }
+                else      { bus->write32(cur, r[reg], addr); }
+                cur += 4;
+            }
+        r[rn] = cur;
+        cost = 1 + (uint32_t)n;
+        (void)pcVal; (void)pcIn;
+    }
+    // ---- B<cond> / UDF / SWI (1101x) ----
+    else if ((hw >> 12) == 0xD) {
+        uint32_t cond = (hw >> 8) & 0xF, imm8 = hw & 0xFF;
+        if (cond == 0xF) {        // SWI / SVC
+            enterException(vectorBase + 0x08u, MODE_SVC, false, false, addr + 2);
+            exceptionTaken = true;
+            cost = 1;
+        } else if (cond == 0xE) { // UDF (permanently undefined) -- treat as NOP
+            cost = 1;
+        } else if (condHolds(cond)) {
+            int32_t off = (int32_t)((int8_t)imm8) * 2;   // imm8 sign-extended *2
+            next = pcBase + (uint32_t)off;
+            cost = 2;
+        } else {
+            cost = 1;
+        }
+    }
+    // ---- B (unconditional) (11100): imm11 sign-extended, *2 ----
+    else if (op11 == 0x1C) {      // 0xE000-0xE7FF
+        uint32_t imm11 = hw & 0x7FF;
+        int32_t imm11s = (imm11 & 0x400) ? ((int32_t)imm11 - 0x800) : (int32_t)imm11;
+        next = pcBase + (uint32_t)(imm11s << 1);
+        cost = 2;
+    }
+    // ---- BL / BLX-immediate (32-bit, hw1 prefix 11110 = 0xF000..0xF7FF) ----
+    // Encodings verified against keystone 0.9.2 + capstone 5.0.7 (2 BL and
+    // 2 BLX samples, forward and backward, all matched):
+    //   hw1:        11110 S imm10            S = bit10, imm10 = bits[9:0]
+    //   hw2 (BL):   11111 J1 J2 imm11        hw2 (BLX): 11101 J1 J2 imm11
+    //               J1 = bit10, J2 = bit9, imm11 = bits[8:0]
+    //   offset = SignExtend22(imm10<<12 | J1<<11 | J2<<10 | imm11<<1)
+    //   target = (hw1addr + 4) + offset;   LR = hw1addr + 4 (next halfword).
+    // BL stays in Thumb; BLX switches to ARM. J1/J2 are used as-is (the ~S
+    // convention is an assembler-side invariant, not a decode requirement).
+    else if (op11 == 0x1E) {
+        uint32_t hw2 = bus->read16(addr + 2, addr, false);   // trace-bypassed
+        uint32_t imm10 = hw & 0x3FF;
+        uint32_t J1 = (hw2 >> 10) & 1, J2 = (hw2 >> 9) & 1;
+        uint32_t raw = (imm10 << 12) | (J1 << 11) | (J2 << 10) | ((hw2 & 0x1FF) << 1);
+        int32_t off = (raw & 0x200000u) ? (int32_t)(raw | 0xFFC00000u) : (int32_t)raw;
+        uint32_t target = (addr + 4) + (uint32_t)off;
+        r[14] = addr + 4;                                    // LR: next halfword
+        if ((hw2 & 0xF800) == 0xF800) {                      // BL (11111): Thumb
+            next = target;
+        } else if ((hw2 & 0xF800) == 0xE800) {               // BLX (11101): ARM
+            thumb = false;
+            next = target;
+        } else {                                             // unknown pair: skip
+            next = addr + 4;
+        }
+        cost = 2;
+    }
+    // ---- fallback: unknown -> NOP ----
+    else {
+        cost = 1;
+    }
+
+    if (!exceptionTaken) r[15] = next + 8;
+    cycles += cost;
+    return cost;
 }
 
 } // namespace gba

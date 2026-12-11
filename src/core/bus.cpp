@@ -66,7 +66,7 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
     return v;
 }
 
-uint16_t Bus::read16(uint32_t a, uint32_t pc) {
+uint16_t Bus::read16(uint32_t a, uint32_t pc, bool trace) {
     uint16_t v = 0;
     if (IS_EWRAM) {
         memcpy(&v, ewram_ + (a & 0x3FFFF), 2);
@@ -84,11 +84,11 @@ uint16_t Bus::read16(uint32_t a, uint32_t pc) {
         uint32_t idx = ROM_IDX;
         v = (uint16_t)(romPtr()[idx] | (romPtr()[(idx + 1) % (uint32_t)(romSize() ? romSize() : 1)] << 8));
     }
-    traceMem(a, v, 2, pc, false);
+    if (trace) traceMem(a, v, 2, pc, false);
     return v;
 }
 
-uint8_t Bus::read8(uint32_t a, uint32_t pc) {
+uint8_t Bus::read8(uint32_t a, uint32_t pc, bool trace) {
     uint8_t v = 0;
     if (IS_EWRAM) {
         v = ewram_[a & 0x3FFFF];
@@ -105,7 +105,7 @@ uint8_t Bus::read8(uint32_t a, uint32_t pc) {
     } else if (IS_ROM) {
         v = romPtr()[ROM_IDX];
     }
-    traceMem(a, v, 1, pc, false);
+    if (trace) traceMem(a, v, 1, pc, false);
     return v;
 }
 
