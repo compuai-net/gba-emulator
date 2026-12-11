@@ -18,6 +18,27 @@ if [ -x "$TESTS" ]; then
 else
   echo "run-tests: warning: build/gba_tests missing (build first)"; fail=1
 fi
+# Step 04: ARM-mode CPU acceptance harness (golden-verified, RECORD=1 re-records).
+CPUTESTS="$ROOT/build/gba_cpu_tests"
+CPU_GOLDEN="$GOLDEN/cpu_arm.txt"
+if [ -x "$CPUTESTS" ]; then
+  echo "== gba_cpu_tests (ARM CPU) =="
+  if [ "${RECORD:-0}" = "1" ]; then
+    "$CPUTESTS" > "$TMP/cpu_arm.txt" && cp "$TMP/cpu_arm.txt" "$CPU_GOLDEN" \
+      && echo "   recorded cpu_arm.txt"
+  elif [ -f "$CPU_GOLDEN" ]; then
+    if "$CPUTESTS" | cmp -s - "$CPU_GOLDEN"; then
+      echo "   golden cpu_arm.txt OK"
+    else
+      echo "   golden cpu_arm.txt MISMATCH"; "$CPUTESTS" | diff - "$CPU_GOLDEN" | head -40; fail=1
+    fi
+  else
+    echo "   no golden for cpu_arm.txt (run RECORD=1 scripts/run-tests.sh)"; fail=1
+  fi
+  # also surface a hard pass/fail so a CPU regression fails the suite even if a
+  # stale golden somehow matched.
+  if ! "$CPUTESTS" > /dev/null; then echo "run-tests: gba_cpu_tests FAILED"; fail=1; fi
+fi
 shopt -s nullglob
 for rom in "$ROOT"/tests/roms/*.gba; do
   name="$(basename "$rom" .gba)"

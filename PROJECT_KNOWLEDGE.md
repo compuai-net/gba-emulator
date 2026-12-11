@@ -19,7 +19,7 @@
 ## Step 02 infrastructure (verified)
 - Trace: `src/core/trace.hpp` TraceSink — header line `# gba-trace v1 rom=<basename> frames=N`,
   access lines `MEM|MMIO R|W addr=0x.. size=N val=0x.. pc=0x..` (hex), instruction-line format
-  `I pc=.. thumb=.. cpsr=.. r00=.. .. r15=..` defined but only filled from Step 04 (no CPU yet).
+  `I pc=.. thumb=.. cpsr=.. r00=.. .. r15=..` the Step 04 `Cpu` fills it via `Cpu::traceInstr` (the cpu_arm harness traces with `CPU_TRACE=1`), but `gba_run` does not call the CPU yet, so `gba_run` output has no I-lines.
 - Bus::traceMem now carries an isWrite flag; MemTraceFn = (addr, val, size, pc, isWrite).
   gba.cpp routes MMIO-range (0x04000000..0x040003FF) accesses as "MMIO", everything else "MEM".
 - Trace content today comes from the scripted EWRAM self-test (--dump-ewram):
@@ -44,7 +44,7 @@
   - EWRAM 0x02000000–0x027FFFFF (256K), IWRAM 0x03000000–0x03007FFF, IO 0x04000000–0x040003FF (plain array skeleton),
     Palette 0x05000000–0x050003FF, VRAM 0x06000000–0x0600FFFF, OAM 0x07000000–0x070003FF, ROM 0x08000000–0x09FFFFFF (mirrored by modulo romSize).
   - ROM writes ignored (flash logic = Step 11). MemTraceFn hook exists (Step 02 will use it).
-- Frame budget: 280593600/60 = 4,676,560 cycles/frame. Step 01 tick is a PLACEHOLDER (no CPU); real execution from Step 04.
+- Frame budget: 280593600/60 = 4,676,560 cycles/frame. gba_run's tick is still a PLACEHOLDER frame counter; the Step 04 ARM interpreter is unit-exercised by gba_cpu_tests but is NOT yet called from the frame loop (wiring the CPU into gba_run + booting a real ROM = Step 06).
 
 ## Known pitfalls (from gboy experience + this project)
 - Region-check macros: mask-vs-base comparison bug (0x02000000 & 0x007FFFFF != 0x02000000) silently broke EWRAM; caught by --dump-ewram self-test. Keep explicit range macros (IS_*) and the self-test.
@@ -75,3 +75,44 @@
   Wired into scripts/run-tests.sh (runs before golden ROM loop).
 - Verified: clean build from scratch OK; run-tests.sh: unit 64/64 + dummy goldens byte-identical;
   SpongeBob 5-frame run OK (no regression). Loop-ROM-with-real-CPU criterion re-checks at Step 04.
+
+## Step 04 — CPU: ARM Mode (DONE, verified)
+- **ARM7TDMI ARM-mode interpreter** in `src/core/cpu.cpp` (new file; declared in `cpu.hpp`). `Cpu::step()`
+  dispatches on the `thumb` flag; `stepArm()` decodes+executes ARM instructions; `stepThumb()` is a stub
+  (Step 05). NOT yet wired into `gba_run`'s frame loop (still a placeholder tick) — booting a real ROM
+  through the CPU is Step 06.
+- **Encoding provenance:** host `as` is x86-only, so ARM encodings were derived with keystone-engine 0.9.2 +
+  capstone 5.0.7 (installed under `/workspace/.local/lib/python3.12/site-packages`, added via `sys.path` in
+  the generator) and cross-checked by round-trip disassembly. NOTHING is verified against real ARM hardware;
+  the multiply field mapping and the MRS/MSR/SWP "misc" discriminators are keystone-derived and flagged for
+  Step 13 compatibility testing.
+- **PC model:** r[15] == (address of the instruction being executed) + 8 (ARM pipeline semantics). The
+  interpreter fetches from r[15]-8, computes an explicit `next` fetch address for branches/PC-writes, and on
+  exit sets r[15] = next + 8. PC-reading instructions observe r[15].
+- **Implemented:** R0-R15/CPSR; all data-processing (MOV/MVN/BIC/ORR/EOR/AND/ADD/ADC/SUB/SBC/RSB/TST/TEQ/
+  CMP/CMN, with S); multiply family (MUL/MLA/UMULL/UMLAL/SMULL/SMLAL); barrel shifter (LSL/LSR/ASR/ROR as one
+  shared function, Carry-out-of-shifter on shift-by-0); loads/stores (byte/half/word, signed ldrsb/ldrsh,
+  immediate & register offsets, pre/post-index, W-back); branches (B/BL/BX/BLX-reg) + conditional execution on
+  all opcodes; LDM/STM (incl. LDM-with-S -> CPSR and PC-in-list branch); SWP/SWPB. **Not implemented:** BLX
+  (immediate) — keystone's encoding uses a fragile cond=1111 marker that collides with conditional B/BL
+  (documented in cpu.cpp); RRX has no test case yet.
+- **Acceptance harness:** `tests/asm/gen_cpu_tests.py` (keystone) generates `tests/asm/cpu_cases.inc` — a table
+  of 45 hand-checked ARM cases (program words + init regs/CPSR + memory presets + asserts on registers/flags/
+  memory). `tests/cpu_arm_test.cpp` (`build/gba_cpu_tests`) runs each case on a fresh Cpu over a hermetic EWRAM
+  (base 0x02000000) and checks asserts; deterministic stdout + FNV-1a checksum -> golden
+  `tests/golden/cpu_arm.txt` (run-tests.sh; RECORD=1 re-records; plus a hard pass/fail so a CPU regression
+  fails the suite even if a stale golden matched). Cases cover MUL/MLA flags, 64-bit multiplies, shift-by-0
+  Carry, LDM-with-S, pre/post-index, SWP/SWPB, branches, conditional execution. **45/45 pass.**
+- **Bus changes (Step 04):** `Bus::read32` gained a `trace=true` param (the CPU instruction-fetch path passes
+  trace=false so fetches don't flood the MEM trace); ROM word reads now return 4 bytes little-endian mirrored
+  by romSize (Step 01 read a single byte) so the CPU can fetch instructions from 0x08000000.
+- **Routing-regression fix:** the in-progress Step 04 work had SWAPPED the EWRAM/IWRAM address ranges
+  (EWRAM->0x03000000, IWRAM->0x02000000), contradicting the GBA map (EWRAM=0x02000000 256K, IWRAM=0x03000000
+  32K). Reverted bus.cpp/bus.hpp to the committed Step 03 routing and moved the CPU test base from 0x03000000
+  to the real EWRAM 0x02000000 (regenerated cpu_cases.inc; re-recorded the cpu_arm golden). The dummy-ROM
+  goldens still match byte-identical (gba.cpp's EWRAM self-test at 0x02000000 now routes to ewram_ correctly).
+  Lesson: self-consistent write+read tests cannot catch a swapped memory map — only a real-ROM boot (Step 06)
+  would have.
+- **Verified:** clean build from scratch OK; run-tests.sh: unit 64/64 + cpu_arm golden OK (45/45) + dummy
+  goldens byte-identical; SpongeBob loads. `Cpu::step` is unit-exercised but `gba_run` still uses the
+  placeholder tick (wiring + boot = Step 06).

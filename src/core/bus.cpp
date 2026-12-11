@@ -32,7 +32,7 @@ static constexpr uint32_t OPEN_BUS = 0x00000000u;
 #define IS_ROM     (a >= 0x08000000u && a < 0x0A000000u)
 #define ROM_IDX    ((a - 0x08000000u) % (uint32_t)(romSize() ? romSize() : 1))
 
-uint32_t Bus::read32(uint32_t a, uint32_t pc) {
+uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
     uint32_t v = OPEN_BUS;
     if (IS_EWRAM) {            // EWRAM (256K)
         memcpy(&v, ewram_ + (a & 0x3FFFF), 4);
@@ -47,10 +47,22 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc) {
     } else if (IS_OAM) {
         memcpy(&v, oam_ + (a & 0x3FF), 4);
     } else if (IS_ROM) {
-        v = romPtr()[ROM_IDX];
+        // Word read from cartridge ROM: 4 bytes little-endian, mirrored by
+        // romSize. (Step 01 left this reading a single byte -- fixed in Step 04
+        // so the CPU can fetch instructions from 0x08000000.)
+        uint32_t sz = (uint32_t)romSize();
+        if (sz == 0) {
+            v = 0;
+        } else {
+            uint32_t idx = ROM_IDX;
+            v = 0;
+            for (int i = 0; i < 4; i++)
+                v |= ((uint32_t)romPtr()[(idx + i) % sz]) << (8 * i);
+        }
     }
     // BIOS 0x00000000 / open bus regions: 0 for now.
-    traceMem(a, v, 4, pc, false);
+    // trace==false: instruction-fetch path (CPU) must not flood the MEM trace.
+    if (trace) traceMem(a, v, 4, pc, false);
     return v;
 }
 

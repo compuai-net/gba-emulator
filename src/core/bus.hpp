@@ -13,7 +13,7 @@ using MemTraceFn = std::function<void(uint32_t addr, uint32_t val, int size, uin
 class Bus {
 public:
     bool loadRom(const std::string& path);
-    uint32_t read32(uint32_t addr, uint32_t pc);
+    uint32_t read32(uint32_t addr, uint32_t pc, bool trace = true);
     uint16_t read16(uint32_t addr, uint32_t pc);
     uint8_t  read8(uint32_t addr, uint32_t pc);
     void write32(uint32_t addr, uint32_t val, uint32_t pc);
