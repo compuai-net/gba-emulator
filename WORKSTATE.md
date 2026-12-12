@@ -767,3 +767,57 @@ gerufen. Boundary-Regel unangetastet (Core nur über gba.h).
 **Nächster Schritt:** On-Device-Test (APK auf echten Arm64-Gerät oder
 Android-Emulator extern installieren), danach SpongeBob-Titelmenü-Check
 (Step-15-Altlast) auf dem Gerät.
+
+## Session 2026-12-12 (Windows, Eric): GUI-Betrieb + Pull a5796fa + SpongeBob-A/B
+
+**Windows-Demo-Rezept (neu dokumentiert):**
+- `build/` und `build-wsl/` enthalten Linux/WSL-ELF-Binaries — unter Windows
+  unbrauchbar (CreateProcess error 193). Windows-Binaries: `build-win\gba_cli.exe`
+  und `build-gui\gba_gui.exe` (MSVC/Ninja, Release).
+- GUI-Recipe: SDL2 2.32.8 VC/x64 nach `deps/` entpackt (`deps/SDL2-2.32.8/` +
+  Header-Shim `deps/sdl2-shim/SDL2/` für das `<SDL2/...>`-Include-Layout, da das
+  Source-Tree nur `include/SDL.h` bietet). Konfiguriert über den imported-lib-
+  Fallback: `cmake -S . -B build-gui -G Ninja -DCMAKE_BUILD_TYPE=Release
+  -DGBA_BUILD_GUI=ON -DSDL2_INCLUDE=<...>/deps/sdl2-shim
+  -DSDL2_LIB=<...>/deps/SDL2-2.32.8/lib/x64/SDL2.lib`. `SDL2.dll` muss neben
+  `gba_gui.exe` liegen; `SDL_MAIN_HANDLED` (WIN32-Zweig in CMakeLists) hält den
+  plain-main-Einstieg.
+- MSVC braucht einen `CMakeLists.txt`-Zweig `if(MSVC) /W4 /utf-8 else()
+  -Wall -Wextra -Werror` (lokal, NICHT committet — Pull a5796fa überschrieb ihn
+  einmal; per apply_patch wiederhergestellt). Ohne ihn: `cl: error D8021 /Wextra`.
+- `tests/mmio_test.cpp` includet POSIX `unistd.h` → `gba_tests` ist unter MSVC
+  nicht baubar (kein Windows-Target). Windows-Targets gezielt bauen, z. B.
+  `cmake --build build-win --target gba_cli gba_api_tests`. Full-Suite-/
+  Golden-Nachweise bleiben Linux-Workspace-Artefakte.
+
+**Pull:** b50fa3b → a5796fa (Android-Port Step 16, mode4.gba + Goldens,
+RGB555/OBJ-Tile-Fixes). Vor dem Pull „76 geänderte Dateien" = reine CRLF↔LF-Drift
+(Beweis: `git diff --ignore-cr-at-eol` → nur CMakeLists.txt echt); lokale
+Änderungen verworfen, MSVC-Fix danach neu angewendet.
+
+**SpongeBob auf Windows — verifiziert, KEINE Regression:**
+- 300 Frames: exakt 84,268,800 Zyklen, 11,7 ms/frame (1,43×); 1500 Frames
+  stabil (12,3 ms/frame). Cart `SBSPBATTLEBB`, Checksumme BAD aber fixed=0x96 OK.
+- Framebuffer schwarz + WAV still (300 und 600 Frames) — A/B gegen den
+  vorbestehenden distribuierten Windows-Build (`Downloads\...\bin\gba_cli.exe`,
+  identisches ROM): 600 Frames **0/38400 Pixel-Diff**, beide WAVs 0 % nonzero.
+  ⇒ Der Pull brachte keine Regression; black+silence ist vorbestehend auf diesem
+  Windows-Setup. Die Linux-Workspace-Umgebung renderte laut WORKSTATE anders
+  (mauven Ladebildschirm, 95,1 % nonzero WAV) — Ursache der Umgebungs-Differenz
+  ungeklärt; ROM-Identität über die Umgebungen hinweg ungeprüft.
+- Kontroll-ROMs rendern korrekt (scroll.gba 120 Frames, mode4.gba 30 Frames).
+  `gba_api_tests` **38/38** — Achtung Arg-Reihenfolge: `scroll.gba keys.gba
+  psg.gba` (3. Arg ist psg, nicht keys; sonst 5 Schein-Fails).
+
+**GUI-Verifikation (Clean-Rebuild + Renderpfad):**
+- `gba_gui.exe tests/roms/scroll.gba --frames 120 --screenshot x.ppm`:
+  `--screenshot` schreibt den ROHEN 240×160-Framebuffer als P6-PPM (nicht die
+  skalierte Fensterfläche); Pixelvergleich gegen `build/scroll_new.png` (CLI):
+  **0/38400 Diffs**. Manueller Audio-Pump: 96000 Samples (Headless-Pfad ok).
+- Betriebs-Beobachtung: das GUI-Stats-Log (`frames=... cycles=...`) erscheint
+  erst NACH dem Exit; laufende Prozesse zeigen leeren Log. Exit-Code 0 = Fenster
+  zugemacht/Esc (SDL_QUIT). Interaktive Läufe: PID 46512 (5798 Frames),
+  44064 (448 Frames), 19576 (254 Frames) — alle Exit 0 durch User-Schließen.
+
+**Regeln comply:** `spongebob.gba` liegt außerhalb des Repos
+(`C:\Users\Eric\Downloads\...`) und wurde nie committet/kopiert.

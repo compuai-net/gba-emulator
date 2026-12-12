@@ -698,3 +698,19 @@ All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
  .poppen Handler-Register -> Open-Bus.
 - Diagnose-Env-Vars: GBA_CORRUPT_WATCH, GBA_IRQ_DEBUG (off by default).
 - Test-ROM mode4.gba pinnt den Stride (vertikale Farbstreifen).
+
+## Windows-Betrieb (Session 2026-12-12)
+- Build-Ordner-Semantik: `build/` + `build-wsl/` = Linux/WSL-ELF; Windows =
+  `build-win/` (CLI + Tests) und `build-gui/` (SDL2-Frontend).
+- GUI unter Windows: SDL2 2.32.8 VC/x64 in `deps/` + `<SDL2/...>`-Header-Shim
+  (`deps/sdl2-shim/SDL2/`), CMake über `-DSDL2_INCLUDE`/`-DSDL2_LIB`
+  (imported-lib-Fallback); `SDL2.dll` neben `gba_gui.exe` kopieren.
+- MSVC: `CMakeLists.txt` braucht den `if(MSVC) /W4 /utf-8`-Zweig (lokal,
+  uncommittet). `gba_tests` (unistd.h) baut unter MSVC nicht — nur gezielte
+  Targets bauen; Suite/Goldens bleiben der Linux-Nachweis.
+- GUI-`--screenshot` schreibt den ROHEN 240×160-Framebuffer als P6-PPM (nicht
+  die skalierte Fensterfläche) — pixelidentisch zur CLI-PNG-Formel (0/38400).
+- GUI-Stats-Log erscheint erst beim Exit; Exit-Code 0 = Fenster zugemacht.
+- SpongeBob (kommerziell) bleibt AUSSERHALB des Repos (`Downloads\...\bin\`);
+  auf Windows rendert diese ROM-Stand black+silent — per A/B gegen den
+  distributed Build verifiziert: keine Pull-Regression (0/38400 Pixel-Diff).
