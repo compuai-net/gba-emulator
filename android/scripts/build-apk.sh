@@ -91,7 +91,7 @@ PATH=$JDK/bin:$PATH $BT/d8 --lib $JAR --min-api 24 \
 mkdir -p "$B/java/lib/$APK_ABI"
 cp "$B/native-$ABI/libgba.so" "$B/java/lib/$APK_ABI/libgba.so"
 ( cd "$B/java" && zip -q -0 app.apk lib/$APK_ABI/libgba.so )
-PATH=$JDK/bin:$PATH $BT35/zipalign -f 4 "$B/java/app.apk" "$B/java/app-aligned.apk"
+PATH=$JDK/bin:$PATH $BT35/zipalign -f -p 16384 "$B/java/app.apk" "$B/java/app-aligned.apk"
 
 # ---- 5) sign ----
 # jdk17 here has no keytool (JRE-ish); reuse the proven dev keystore from

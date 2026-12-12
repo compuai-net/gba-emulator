@@ -21,7 +21,7 @@ final class Emulator implements Runnable {
     private static final long FRAME_NS = 1_000_000_000L / 60L;
     private static final int AUDIO_SAMPLES_PER_FRAME = 1024; // ring drain cap
 
-    private final long handle;
+    private long handle;
     private final ByteBuffer frameBuf;           // 240*160*4 ARGB, written by native
     private final OnFrame onFrame;               // called on the emulator thread
     private volatile boolean running;
@@ -29,6 +29,9 @@ final class Emulator implements Runnable {
     private AudioTrack track;
     private String title = "";
     private long cycles;
+    // Key events arrive on the UI thread (touch); the core is NOT
+    // thread-safe, so they are queued and applied on the emulator thread.
+    private final java.util.ArrayDeque<int[]> pendingKeys = new java.util.ArrayDeque<>();
 
     interface OnFrame { void onFrame(); }
 
@@ -59,7 +62,22 @@ final class Emulator implements Runnable {
     int loadState(String path) { return NativeLib.nativeLoadState(handle, path); }
 
     void setKey(int mask, boolean pressed) {
-        if (handle != 0 && thread != null) NativeLib.nativeSetKey(handle, mask, pressed);
+        if (handle == 0) return;
+        synchronized (pendingKeys) {
+            if (pendingKeys.size() < 64) pendingKeys.addLast(new int[]{mask, pressed ? 1 : 0});
+        }
+    }
+
+    /** Apply queued key changes -- emulator thread only. */
+    private void applyPendingKeys() {
+        for (;;) {
+            int[] kv;
+            synchronized (pendingKeys) {
+                if (pendingKeys.isEmpty()) break;
+                kv = pendingKeys.removeFirst();
+            }
+            NativeLib.nativeSetKey(handle, kv[0], kv[1] != 0);
+        }
     }
 
     void start() {
@@ -75,12 +93,26 @@ final class Emulator implements Runnable {
             try { thread.join(2000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
             thread = null;
         }
+        synchronized (pendingKeys) { pendingKeys.clear(); }
         if (track != null) { try { track.release(); } catch (Exception ignored) {} track = null; }
     }
 
     void destroy() {
-        stop();
-        if (handle != 0) { NativeLib.nativeFree(handle); }
+        running = false;
+        final Thread t = thread;
+        if (t != null) {
+            try { t.join(5000); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            if (t.isAlive()) {
+                // Still inside native code: freeing the handle now would be
+                // use-after-free. Leak it instead -- the process is exiting.
+                Log.w(TAG, "emulator thread alive at destroy; leaking handle");
+                return;
+            }
+            thread = null;
+        }
+        synchronized (pendingKeys) { pendingKeys.clear(); }
+        if (track != null) { try { track.release(); } catch (Exception ignored) {} track = null; }
+        if (handle != 0) { NativeLib.nativeFree(handle); handle = 0; }
     }
 
     @Override public void run() {
@@ -88,6 +120,7 @@ final class Emulator implements Runnable {
         final short[] audio = new short[AUDIO_SAMPLES_PER_FRAME];
         long next = System.nanoTime();
         while (running) {
+            applyPendingKeys();
             final long frameStart = next;
             cycles += NativeLib.nativeRunFrame(handle);
             NativeLib.nativeConvertFrame(handle, frameBuf);
