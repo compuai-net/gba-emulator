@@ -428,3 +428,36 @@ the loading state machine, the known Step 10b/13 blocker).
 - **Next:** Step 10c FIFO-deadlock stress ROM (plan: "no FIFO deadlock in
   repeated-DMA music loops"), then Step 11 (cart saves). SpongeBob title
   still blocked by the loading-state machine (Step 13 lever).
+
+## Step 10c — FIFO-deadlock stress ROM + DMA busy-bit fix (DONE, verified 2026-12-12)
+- **POTENTIAL BUG found & fixed (plan note: "FIFO trigger/half-empty precision
+  is a known hang cause"):** the Bus routed DMA-window READS (0x40000B0-0x40000DF)
+  to the Step-03 MMIO registry while WRITES went to the live Dma struct.
+  runChannel clears the busy bit (CNT_H bit 15) only in the live struct, so a
+  poll-for-DMA-done loop read the STALE registry value forever -> endless spin.
+  GBATEK requires CNT_H reads to return the live state. Fix: new Dma::onRead
+  (live sad/dad/cntL/cntH, byte-wise incl. channel straddles) + Bus read32/16/8
+  routing. Regression test test_mmio_readback_live (13 checks): PRE-FIX 3
+  failures (busy-clear read-backs), post-fix 0 — proven by stash/rebuild.
+- **New acceptance artefact:** tests/roms/fifo_stress.gba (gen_fifo_stress_test.py,
+  keystone ARM; 200-iteration DMA music loop): TM0 F/1 reload 0xFF00 -> one FIFO_B
+  sample per 256 cycles; per iteration 8 direct byte pushes + special-timing DMA1
+  refill (4x32-bit, dest FIXED at 0x40000A4) + BOUNDED busy-bit poll (4096);
+  FIFO_B reset pulse every 16th iter, master toggle every 32nd; VICTORY = CH3
+  512 Hz tail (only if the loop completed); FAIL = 16x0xFA burst + spin.
+  Keystone quirk: STRH immediates >= 0x100 hit "Missing CPU feature" -> TM0
+  reload+ctrl written as ONE 32-bit word (low half reload, high half ctrl).
+- **Verification (post-fix):** trace shows 200 arm writes, 81,493 live poll reads,
+  12 reset pulses, 6+1 master toggles, 2,400 FIFO pushes (1,600 direct + 800 DMA
+  units), counter word 0->200; WAV 63% non-zero, peak 10837, tail DFT 512 Hz
+  = 1.71M (10x next component), AC zero-crossings ~516 Hz. PRE-FIX demo: FAIL
+  burst 16x0xFA, 0 victory markers, counter stuck at 0, exactly 4096 poll reads
+  (timeout) — the ROM is a true end-to-end deadlock detector.
+- **Suite:** DMA 45/45, APU 15,155/15,155, run-tests.sh ALL 8 ROMs golden OK
+  (incl. new fifo_stress.{trace.log,png,wav}); all 7 pre-existing ROM goldens
+  byte-identical after re-record (fix changes no existing behaviour).
+- **Step 10 acceptance: COMPLETE** — (1) waveform ROMs w/ golden WAV+md5 (psg),
+  (2) real-game FIFO stream analysed (SpongeBob: structured 95.1% non-zero WAV;
+  title-music recognisability still gated by the loading-state blocker, Step 13),
+  (3) no FIFO deadlock in repeated-DMA music loops (fifo_stress, proven both ways).
+- **Next:** Step 11 (cart saves: SRAM/Flash/EEPROM). SpongeBob title still blocked.

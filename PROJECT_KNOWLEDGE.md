@@ -523,3 +523,20 @@ All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
   Step 10b is fully backward-compatible.
 - **Step 10 remaining:** FIFO-deadlock stress ROM (repeated-DMA music loop),
   SpongeBob music recognisability (still gated by the loading-state blocker).
+
+## Step 10c — DMA busy-bit read-back fix + FIFO stress ROM (2026-12-12)
+- **Bug class (recurring pattern):** any MMIO window whose reads fall through to
+  the Step-03 MmioRegistry returns STALE state for subsystem-owned live values.
+  Timers (0x4000100-0x400010F), APU (0x4000060-0x40000AF) and now DMA
+  (0x40000B0-0x40000DF) are routed to their live owners in ALL Bus read paths;
+  the registry is a write store only. When adding a new live-state window, route
+  reads too (read32/16/8) or polling games hang.
+- Dma::onRead(addr, size): byte-wise live read incl. 12-byte channel straddles;
+  busy bit (CNT_H 15) auto-clear observable after deferred transfers run.
+- tests/roms/fifo_stress.gba: 200-iteration repeated-DMA music loop with bounded
+  busy-bit polls, reset pulses, master toggles; victory CH3 512 Hz tail / FAIL
+  0xFA burst signatures; goldens pin trace+PNG+WAV. Generator:
+  tests/asm/gen_fifo_stress_test.py (keystone; STRH imm >= 0x100 unsupported ->
+  TM0 via single 32-bit word write).
+- Step 10 fully accepted: waveform goldens (psg), real-game FIFO stream
+  (SpongeBob), no-deadlock stress (fifo_stress, pre/post-fix proven).
