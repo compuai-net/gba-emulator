@@ -67,6 +67,17 @@ public:
     // sample per overflow of the FIFO's selected timer; GBATEK "DMA-Sound
     // Playback Procedure").  which = timer index (0=TM0, 1=TM1 matter).
     void soundTimerOverflow(int which);
+    // Step 14: live KEYINPUT (GBATEK 0x04000130, halfword R, 0=pressed).
+    // keyMask uses the GBA_KEY_* bits from gba.h. Transient input -- NOT
+    // part of savestates (held keys are not machine state). Idle (nothing
+    // pressed) reproduces the historical 0x03FF readback exactly.
+    void setKey(uint16_t keyMask, bool pressed) {
+        if (pressed) keys_ |= keyMask;
+        else keys_ = (uint16_t)(keys_ & (uint16_t)~keyMask);
+        mmio_.setKeysRaw(keys_);
+    }
+    uint16_t keys() const { return keys_; }
+
     // Step 12: savestates (memory + MMIO + DMA + timers + cart + halt).
     void saveState(Writer& w) const;
     bool loadState(Reader& rd);
@@ -85,6 +96,7 @@ private:
     Apu* apu_ = nullptr;                       // Step 10 (optional)
     CartSave cartSave_;                        // Step 11: SRAM/Flash/EEPROM + .sav
     bool haltReq_ = false;                  // Step 06: HALTCNT write latch
+    uint16_t keys_ = 0;                     // Step 14: raw pressed KEYINPUT bits
     Dma dma_;                               // Step 06 (owns Bus* backref)
     Timers timers_;                         // Step 06 (owns Bus* backref)
 

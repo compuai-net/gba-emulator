@@ -650,3 +650,40 @@ All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
   the shipped compatibility evidence and marks the commercial tail unverified.
 - **Step 14 (GUI/SDL2) cannot run in this headless VM** — it would need SDL2 +
   a display; building it headless is possible but not testable.
+
+## Step 14 — GUI boundary, Machine refactor, live KEYINPUT (2026-12-12)
+
+- **Public API (`include/gba.h`)** is the ONLY header the GUI may include.
+  Opaque `Gba` handle + frame-step API; `gba_run` stays the one-shot headless
+  driver. `gba_api.cpp` is the single bridge to core internals. Boundary
+  enforced twice: `scripts/check-gui-boundary.sh` (include whitelist +
+  malformed-include detection) and `tests/api_test.cpp` (compiles against
+  gba.h alone — the plan's "compile test").
+- **`Machine` (`src/core/machine.{hpp,cpp}`)** owns Bus/PPU/APU/CPU/AudioRing
+  and the boot + cycle loop extracted VERBATIM from gba_run (goldens protect
+  it). `gba_run` and the GUI API both drive a Machine; per-frame driving uses
+  "at least one frame's cycles" semantics (instruction granularity may
+  overshoot — observed <=1 cycle/frame; gba.h documents this).
+- **Latent-UB lesson:** `Cpu::traceInstr` was an uninitialized raw function
+  pointer that only worked by lucky zeroed stack slots; changing object
+  layout (Machine members) turned it into a CLI segfault. Always in-class
+  initialize raw hooks (`= nullptr`).
+- **KEYINPUT is live** (GBATEK 0x04000130, active-low): `Bus::setKey` ->
+  `Mmio::setKeysRaw`; idle readback 0x03FF unchanged (goldens safe). Keys are
+  transient input — NOT part of savestates.
+- **AudioRing gained `readSome`** (consuming streaming read for the GUI
+  callback); `drain` (non-consuming, CLI WAV) untouched — goldens depend on it.
+- **GUI audio:** SDL callback (48 kHz, underrun-counted) in interactive mode;
+  manual per-frame pump in headless/`--frames` mode (SDL dummy audio driver
+  never calls back — the pump proves the drain path instead).
+- **Headless GUI verification pattern (no display needed):** SDL_VIDEODRIVER/
+  AUDIODRIVER=dummy + `--frames N --screenshot x.ppm` + ImageMagick
+  `compare -metric AE` against the CLI PNG of the same run (0 differing
+  pixels) + `%[pixel:p{x,y}]` spot checks. This retired the old "GUI cannot
+  be tested headless" assumption.
+- **SDL2-on-musl recipe:** static build with dummy drivers; `<SDL2/SDL.h>`
+  needs an installed-layout shim (source tree has include/SDL.h only);
+  SDL2's build-tree package config is broken (sdlfind.cmake) — CMakeLists
+  carries a `-DSDL2_INCLUDE/-DSDL2_LIB` imported-lib fallback.
+- **Test ROM `keys.gba`:** backdrop-painting key poller (DISPCNT=0 -> whole
+  screen = palette[0]); delay-throttled poll keeps the golden trace small.

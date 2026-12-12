@@ -108,8 +108,11 @@ struct Cpu {
     uint32_t stepArm();       // full ARM-mode interpreter (Step 04 + SWI)
     uint32_t stepThumb();     // full 16-bit Thumb interpreter (Step 05)
 
-    // helper hooks for tracing
-    void (*traceInstr)(uint32_t pc, uint32_t raw, const uint32_t* r, uint32_t cpsr);
+    // helper hooks for tracing.  DEFAULT-INITIALIZED: the Step 14 Machine
+    // refactor exposed that this raw function pointer used to rely on lucky
+    // zeroed stack slots (the CLI segfaulted calling garbage once the Machine
+    // member layout changed the stack layout).  nullptr = tracing off.
+    void (*traceInstr)(uint32_t pc, uint32_t raw, const uint32_t* r, uint32_t cpsr) = nullptr;
 };
 
 } // namespace gba

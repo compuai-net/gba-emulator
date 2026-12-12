@@ -41,4 +41,73 @@ struct Result {
 
 int gba_run(const Config& cfg, Result& res);   // returns 0 on success
 
+// ===========================================================================
+// Step 14: interactive front-end API. The GUI (and any future frontend)
+// touches NOTHING but this header -- enforced by scripts/check-gui-boundary
+// and proven at compile time by tests/api_test.cpp (which includes only
+// gba.h). gba_run() above stays the one-shot headless driver (CLI, goldens).
+// ===========================================================================
+
+// Key bits for gba_set_key (GBATEK KEYINPUT 0x04000130 layout; hardware is
+// active-low, here "pressed" = bit set). Transient input: NOT part of
+// savestates (like held keys on real hardware).
+enum GbaKey : uint16_t {
+    GBA_KEY_A      = 1u << 0,
+    GBA_KEY_B      = 1u << 1,
+    GBA_KEY_SELECT = 1u << 2,
+    GBA_KEY_START  = 1u << 3,
+    GBA_KEY_RIGHT  = 1u << 4,
+    GBA_KEY_LEFT   = 1u << 5,
+    GBA_KEY_UP     = 1u << 6,
+    GBA_KEY_DOWN   = 1u << 7,
+    GBA_KEY_R      = 1u << 8,
+    GBA_KEY_L      = 1u << 9,
+};
+
+// Opaque interactive machine handle: gba_new -> gba_load_rom -> drive it
+// frame by frame with gba_run_frame, pull video/audio, feed keys, and save/
+// load full machine states. One handle = one machine; not thread-safe.
+struct Gba;
+
+Gba* gba_new();
+void gba_free(Gba* gba);
+
+// Load + BIOS-less boot (same hand-off as gba_run). 0 on success, 1 on
+// failure. Replaces any previously loaded ROM. The .sav is loaded from
+// <romPath>.sav when present (same rule as the CLI).
+int gba_load_rom(Gba* gba, const std::string& romPath);
+
+// Run AT LEAST one frame's worth of cycles (280,896). Instruction
+// granularity can overshoot the target slightly (observed <= 1 cycle/frame
+// on the test ROMs) -- the same ">= one frame" contract real emulators use.
+// Returns the cycles actually executed.
+uint64_t gba_run_frame(Gba* gba);
+
+// 240x160 RGB555 framebuffer (red = bits 0-4, matching Ppu::applyFade and
+// the CLI's rgb555_to_rgb888). Valid until the next gba_run_frame.
+// *w / *h receive 240 / 160 (both may be null).
+const uint32_t* gba_get_framebuffer(Gba* gba, int* w, int* h);
+
+// Consume up to maxSamples from the 48 kHz audio ring (oldest first).
+// Returns the number of samples written to out. This is the streaming read
+// the SDL audio callback drains; leftover samples stay buffered (2 s cap).
+int gba_get_audio(Gba* gba, int16_t* out, int maxSamples);
+
+// Set/clear one key (a GBA_KEY_* bit, or-mask of several).
+void gba_set_key(Gba* gba, uint32_t keyMask, bool pressed);
+
+// Cartridge title ("" before a ROM is loaded / on a null handle).
+const char* gba_get_title(Gba* gba);
+
+// Total cycles executed since boot (for speed reporting).
+uint64_t gba_cycles(Gba* gba);
+
+// Versioned savestates (Step 12 format, identical to --save-state /
+// --load-state). 0 on success; on failure the return is non-zero and *err
+// (when given) carries the reason -- wrong version / bad magic / truncation
+// fail loudly, never silently.
+int gba_save_state(Gba* gba, const std::string& path, std::string* err);
+int gba_load_state(Gba* gba, const std::string& path, std::string* err);
+
+
 } // namespace gba

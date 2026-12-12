@@ -36,14 +36,14 @@ void check(bool cond, const std::string& what) {
 }
 
 // A self-contained machine, identical to the one gba_run() builds.
-struct Machine {
+struct RefMachine {
     Bus bus;
     Ppu ppu;
     Apu apu;
     Cpu cpu;
     AudioRing ring;
 
-    explicit Machine(const std::string& rom) : ppu(&bus), apu(&bus) {
+    explicit RefMachine(const std::string& rom) : ppu(&bus), apu(&bus) {
         if (!bus.loadRom(rom)) {
             std::fprintf(stderr, "FATAL: cannot load ROM '%s'\n", rom.c_str());
             std::exit(2);
@@ -108,13 +108,13 @@ int main(int argc, char** argv) {
     std::printf("== savestate round-trip on %s ==\n", rom.c_str());
 
     // --- reference: uninterrupted 200 frames -------------------------------
-    Machine ref(rom);
+    RefMachine ref(rom);
     ref.runTo(T);
     std::vector<uint32_t> fbRef = ref.fb();
     const uint64_t refCycles = ref.cpu.cycles;
 
     // --- interrupted: 100 frames -> save -> restore into a FRESH machine ---
-    Machine a(rom);
+    RefMachine a(rom);
     a.runTo(S);
     std::vector<uint32_t> fbAtS = a.fb();
     const uint64_t saveCycles = a.cpu.cycles;
@@ -125,7 +125,7 @@ int main(int argc, char** argv) {
     std::printf("  state blob: %zu bytes (saved at cycle %llu)\n",
                 blob.size(), (unsigned long long)saveCycles);
 
-    Machine b(rom);                 // fresh machine, same ROM, reset
+    RefMachine b(rom);                 // fresh machine, same ROM, reset
     std::string err;
     check(savestate::load(b.bus, b.cpu, b.ppu, b.apu, blob, &err),
           "load(valid blob) succeeds");
@@ -150,7 +150,7 @@ int main(int argc, char** argv) {
     const std::string tmp = "gba_savestate_rt.tmp";
     check(savestate::saveFile(tmp, a.bus, a.cpu, a.ppu, a.apu, &err),
           "saveFile writes a state file");
-    Machine c(rom);
+    RefMachine c(rom);
     check(savestate::loadFile(tmp, c.bus, c.cpu, c.ppu, c.apu, &err),
           "loadFile reads it back");
     c.runTo(T);
@@ -162,7 +162,7 @@ int main(int argc, char** argv) {
     {
         std::vector<uint8_t> bad = blob;
         bad[8] = 99; bad[9] = 0; bad[10] = 0; bad[11] = 0;   // version = 99
-        Machine x(rom);
+        RefMachine x(rom);
         err.clear();
         bool ok = savestate::load(x.bus, x.cpu, x.ppu, x.apu, bad, &err);
         check(!ok, "wrong-version file is rejected");
@@ -173,7 +173,7 @@ int main(int argc, char** argv) {
     {
         std::vector<uint8_t> bad = blob;
         bad[0] = 'X';
-        Machine x(rom);
+        RefMachine x(rom);
         err.clear();
         bool ok = savestate::load(x.bus, x.cpu, x.ppu, x.apu, bad, &err);
         check(!ok, "bad-magic file is rejected");
@@ -182,7 +182,7 @@ int main(int argc, char** argv) {
     // (c) truncated
     {
         std::vector<uint8_t> bad(blob.begin(), blob.begin() + blob.size() / 2);
-        Machine x(rom);
+        RefMachine x(rom);
         err.clear();
         bool ok = savestate::load(x.bus, x.cpu, x.ppu, x.apu, bad, &err);
         check(!ok, "truncated file is rejected");

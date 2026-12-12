@@ -6,3 +6,4 @@ docs/runs/
 __pycache__/
 *.gba.sav
 build-rel/
+build-gui/

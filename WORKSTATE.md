@@ -570,3 +570,69 @@ in ~2 s (TCG) mit Root-Shell auf der seriellen Konsole; Steuerung ueber `lab.sh`
 (start/stop/status/sh/rebuild). Einschraenkung: kein Gast-Netzwerk (Treiber nur als
 Module im virt-Kernel) -> Appliance-Pattern: auf dem Host bauen, in rootfs/ einbetten,
 `lab.sh rebuild`. Verifiziert 2026-12-12 (Boot, Shell, Befehls-Injection, Restart).
+
+## Step 14 — GUI (SDL2): DONE (2026-12-12)
+
+**Public API hardening (`include/gba.h`):** interactive handle API next to the
+one-shot `gba_run` — `gba_new/free`, `gba_load_rom`, `gba_run_frame`,
+`gba_get_framebuffer`, `gba_get_audio` (CONSUMING `AudioRing::readSome`),
+`gba_set_key` (GBA_KEY_* bits), `gba_get_title`, `gba_cycles`,
+`gba_save_state/load_state`. Implemented in `src/core/gba_api.cpp` on a new
+`Machine` (`src/core/machine.{hpp,cpp}`) that owns Bus/PPU/APU/CPU/ring and
+holds the BIOS-less boot + the golden-verified cycle loop VERBATIM out of
+`gba.cpp`. `gba_run` keeps every diagnostic (trace, heartbeat, ewram test,
+savestate, cart flush) — all pre-existing goldens byte-identical.
+
+**Two real bugs found & fixed on the way:**
+1. `Cpu::traceInstr` (raw function pointer) was NEVER initialized — the old
+   stack layout just happened to place zeros in its slot. The Machine refactor
+   changed the layout and `gba_cli` segfaulted calling garbage (even at
+   --frames 1). Fix: in-class `= nullptr` (UB gone, deterministic). This was
+   latent UB since Step 04.
+2. `keys.gba` generator: 1-byte value into a 2-byte header slice shrank the
+   bytearray (the known slice-size trap — the len-assert caught it).
+
+**Live KEYINPUT:** `Bus::setKey` → `Mmio::setKeysRaw` (raw pressed bits,
+GBATEK-inverted readback; idle reproduces 0x03FF exactly). `keys.gba`
+(homebrew, `tests/asm/gen_keys_test.py`) paints the backdrop per pressed key
+(A=red, B=green, UP=blue, START=white, delay-throttled poll so the golden
+trace stays ~69 KB); golden recorded (idle black).
+
+**GUI (`src/gui/main.cpp`, ~460 lines, includes ONLY gba.h + SDL + system):**
+software renderer, nearest-filtered integer-scaled blit (1x–5x, F fullscreen);
+SDL audio callback draining the ring at 48 kHz + manual per-frame pump for
+headless/dummy runs (underrun counting); keyboard map (arrows/Z/X/A/S/Enter/
+Space); hotkeys F1 save / F3 load / F4 round-trip / P pause / Tab fast /
+F8 screenshot (PPM) / -/= scale / Esc; title shows ROM + speed% + fps;
+`--frames N --screenshot` headless verification mode; `--press A,B` holds keys.
+
+**Boundary acceptance (plan):** `scripts/check-gui-boundary.sh` (whitelist +
+malformed-include detection — the first draft shipped a bare `<cstdio>` line
+without `#include`, which the hardened script now catches) + `tests/api_test.cpp`
+(38/38: API==CLI framebuffer parity, cycles within per-frame granularity
+bound, keys end-to-end via keys.gba, audio streaming, savestate round-trip,
+loud bad-state failures). Both wired into `run-tests.sh`.
+
+**Headless verification (SDL dummy drivers, this VM has no display):**
+- GUI scroll render == CLI render of the same 120 frames: **0 differing pixels**.
+- keys.gba with `--press A`: screenshot center = srgb(255,0,0) red (visually
+  confirmed) — whole input path proven at window level.
+- psg.gba: manual pump delivered 96,000 samples (ring capacity) through the
+  GUI audio path.
+- 60 fps: throttled 600-frame run = 10,050 ms (~59.7 fps), emu ~3 ms/frame.
+- Full suite RC=0: all goldens byte-identical, api 38/38, boundary OK,
+  savestate 11/11, GUI smoke 4/4.
+
+**Build recipe (this VM):** SDL2 2.32.8 built static for musl in
+`/workspace/sdl2-build` (dummy video/audio drivers, X11/wayland off);
+include shim `/workspace/sdl2-shim/SDL2/` (source headers + generated
+SDL_config.h — the source tree lacks the installed `<SDL2/...>` layout);
+`cmake -DGBA_BUILD_GUI=ON "-DSDL2_INCLUDE=...;/workspace/sdl2-build/include-config-release"
+"-DSDL2_LIB=/workspace/sdl2-build/libSDL2.a"` (find_package's build-tree
+config is broken — sdlfind.cmake missing; manual imported-lib fallback in
+CMakeLists). The earlier claim "Step 14 cannot run in this headless VM" is
+SUPERSEDED: it runs and is verified headless via dummy drivers + PPM
+comparison; a real X11/Wayland session would additionally need an SDL2 build
+with those drivers (libX11-dev unavailable here — unverified).
+
+**Plan status: Steps 01–14 COMPLETE.** Project done (v1 scope).

@@ -13,6 +13,8 @@ add_compile_options(-Wall -Wextra -Werror $<$<CONFIG:Debug>:-Wno-unused-function
 # --- gba_core: static lib, NO GUI/audio deps (architectural contract) ---
 add_library(gba_core STATIC
   src/core/gba.cpp
+  src/core/machine.cpp
+  src/core/gba_api.cpp
   src/core/bus.cpp
   src/core/mmio.cpp
   src/core/cpu.cpp
@@ -31,8 +33,38 @@ target_link_libraries(gba_cli PRIVATE gba_core)
 # vendored stb_image_write lives in tools/
 target_include_directories(gba_cli PRIVATE tools)
 
-# --- gba_gui: placeholder until Step 14 ---
-add_executable(gba_gui src/gui/main.cpp)
+# --- Step 14: SDL2 front-end (gba_gui) -------------------------------------
+# The GUI includes NOTHING but gba.h (enforced by scripts/check-gui-boundary,
+# proven at compile time by gba_api_tests). Build with a local SDL2 tree:
+#   cmake -DGBA_BUILD_GUI=ON -DSDL2_DIR=/path/to/sdl2-build ...
+# Default builds skip the target entirely (no SDL2 dependency for the core).
+option(GBA_BUILD_GUI "Build the SDL2 GUI frontend (Step 14)" OFF)
+if(GBA_BUILD_GUI)
+  find_package(SDL2 CONFIG QUIET)
+  if(TARGET SDL2::SDL2)
+    set(GBA_SDL2_TARGET SDL2::SDL2)
+  elseif(DEFINED SDL2_INCLUDE AND DEFINED SDL2_LIB)
+    # Manual fallback for static SDL2 trees whose build-tree package config
+    # is incomplete: -DSDL2_INCLUDE=<src>/include -DSDL2_LIB=<build>/libSDL2.a
+    add_library(sdl2_imported STATIC IMPORTED GLOBAL)
+    set_target_properties(sdl2_imported PROPERTIES
+      IMPORTED_LOCATION "${SDL2_LIB}")
+    target_include_directories(sdl2_imported INTERFACE "${SDL2_INCLUDE}")
+    set(GBA_SDL2_TARGET sdl2_imported)
+    message(STATUS "gba_gui: using imported SDL2 static lib ${SDL2_LIB}")
+  else()
+    message(FATAL_ERROR
+      "GBA_BUILD_GUI=ON needs a findable SDL2 (-DSDL2_DIR=<sdl2-build>) or "
+      "-DSDL2_INCLUDE=<dir> -DSDL2_LIB=<libSDL2.a>")
+  endif()
+  add_executable(gba_gui src/gui/main.cpp)
+  target_link_libraries(gba_gui PRIVATE gba_core ${GBA_SDL2_TARGET})
+endif()
+
+# --- Step 14 unit tests: the public front-end API (includes ONLY gba.h --
+# compiling this file at all is the boundary compile test) ------------------
+add_executable(gba_api_tests tests/api_test.cpp)
+target_link_libraries(gba_api_tests PRIVATE gba_core)
 
 # --- Step 03 unit tests: MMIO registry + loop-trace acceptance harness ---
 add_executable(gba_tests tests/mmio_test.cpp)

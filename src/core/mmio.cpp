@@ -29,12 +29,13 @@ const MmioReg* Mmio::find(uint32_t addr) const {
     return nullptr;
 }
 
-// KEYINPUT idle state (GBATEK: 0=Pressed, 1=Released, bits 10-15 unused):
-// byte0 = 0xFF (A,B,Select,Start,Right,Left,Up,Down released),
-// byte1 = 0x03 (R,L released; bits 10-15 read as 0).
-static bool keyInputByte(uint32_t off, uint8_t* v) {
-    if (off == 0x130) { *v = 0xFF; return true; }
-    if (off == 0x131) { *v = 0x03; return true; }
+// KEYINPUT live state (Step 14; GBATEK 0x04000130: 0=Pressed, 1=Released,
+// bits 10-15 unused). keysRaw_ = raw pressed bits fed by Bus::setKey;
+// idle (0) reproduces the historical readback byte0=0xFF, byte1=0x03
+// (R,L released; bits 10-15 read as 0) => 0x03FF, exactly as before.
+bool Mmio::keyInputByte(uint32_t off, uint8_t* v) const {
+    if (off == 0x130) { *v = (uint8_t)(~keysRaw_ & 0xFFu); return true; }
+    if (off == 0x131) { *v = (uint8_t)((~(keysRaw_ >> 8)) & 0x03u); return true; }
     return false;
 }
 

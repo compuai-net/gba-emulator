@@ -28,6 +28,20 @@ public:
         return total_ < c ? total_ : c;
     }
 
+    // Step 14: CONSUMING streaming read for front-ends (the GUI audio
+    // callback). Advances the read cursor; data older than the capacity is
+    // dropped, like hardware. drain() above stays the non-consuming whole-
+    // buffer read the CLI WAV output uses (goldens depend on it).
+    uint32_t readSome(int16_t* out, uint32_t max) {
+        const uint32_t c = (uint32_t)buf_.size();
+        uint64_t avail = total_ > r_ ? total_ - r_ : 0;
+        if (avail > c) { r_ = total_ - c; avail = c; }   // overrun: drop oldest
+        const uint32_t n = (uint32_t)(avail < (uint64_t)max ? avail : (uint64_t)max);
+        for (uint32_t i = 0; i < n; i++) out[i] = buf_[(r_ + i) % c];
+        r_ += n;
+        return n;
+    }
+
     // Drain everything currently buffered, oldest first.
     void drain(std::vector<int16_t>& out) const {
         out.clear();

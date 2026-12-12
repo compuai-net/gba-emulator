@@ -131,6 +131,79 @@ if [ -x "$SAVET" ] && [ -f "$SSROM" ]; then
 else
   echo "run-tests: warning: build/gba_savestate_tests or scroll.gba missing"; fail=1
 fi
+# Step 14: GUI boundary + public front-end API. The boundary check enforces
+# "GUI includes nothing but gba.h"; gba_api_tests compiles against gba.h
+# ALONE (the boundary compile test) and verifies API==CLI parity, keys
+# end-to-end via keys.gba, audio streaming, and API savestate round-trips.
+echo "== check-gui-boundary (GUI includes only gba.h) =="
+if ! sh "$ROOT/scripts/check-gui-boundary.sh"; then
+  echo "run-tests: GUI boundary check FAILED"; fail=1
+fi
+APIT="$ROOT/build/gba_api_tests"
+if [ -x "$APIT" ]; then
+  echo "== gba_api_tests (public front-end API) =="
+  if ! "$APIT" "$ROOT/tests/roms/scroll.gba" "$ROOT/tests/roms/keys.gba" \
+        "$ROOT/tests/roms/psg.gba"; then
+    echo "run-tests: gba_api_tests FAILED"; fail=1
+  fi
+else
+  echo "run-tests: warning: build/gba_api_tests missing (build first)"; fail=1
+fi
+# Optional GUI smoke run (only when gba_gui was built with -DGBA_BUILD_GUI=ON
+# into build-gui/; the default core build has no SDL2 dependency):
+GUIBIN="$ROOT/build-gui/gba_gui"
+if [ -x "$GUIBIN" ]; then
+  echo "== gba_gui smoke (headless, SDL dummy drivers) =="
+  export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+  GUIOK=1
+  # 1) pixels: GUI render == CLI render of the same run (scroll.gba, 120 frames)
+  "$GUIBIN" "$ROOT/tests/roms/scroll.gba" --frames 120 \
+        --screenshot "$TMP/gui_scroll.ppm" >/dev/null 2>&1 || GUIOK=0
+  "$CLI" --rom "$ROOT/tests/roms/scroll.gba" --frames 120 \
+        --png "$TMP/cli_scroll.png" >/dev/null 2>&1 || GUIOK=0
+  convert "$TMP/gui_scroll.ppm" "$TMP/gui_scroll.png" 2>/dev/null || GUIOK=0
+  # compare prints "<count> (<percent>)" on stderr -- take the count only.
+  ae=$(compare -metric AE "$TMP/gui_scroll.png" "$TMP/cli_scroll.png" null: 2>&1 | sed 's/ .*//' || true)
+  if [ "$ae" = "0" ]; then
+    echo "   gui==cli pixels: OK (0 differing pixels)"
+  else
+    echo "   gui==cli pixels: MISMATCH ($ae)"; GUIOK=0
+  fi
+  # 2) keys at window level: A held -> red backdrop
+  "$GUIBIN" "$ROOT/tests/roms/keys.gba" --frames 30 --press A \
+        --screenshot "$TMP/gui_keys.ppm" >/dev/null 2>&1 || GUIOK=0
+  convert "$TMP/gui_keys.ppm" "$TMP/gui_keys.png" 2>/dev/null || GUIOK=0
+  fg=$(convert "$TMP/gui_keys.png" -format '%[pixel:p{120,80}]' info: 2>/dev/null)
+  if [ "$fg" = "srgb(255,0,0)" ]; then
+    echo "   gui keys: A-held -> red OK"
+  else
+    echo "   gui keys: FAIL (center pixel $fg)"; GUIOK=0
+  fi
+  # 3) audio drain path: psg.gba manual pump delivers non-zero samples
+  aout=$("$GUIBIN" "$ROOT/tests/roms/psg.gba" --frames 120 2>/dev/null)
+  pumped=$(echo "$aout" | sed -n 's/.*pumped=\([0-9]*\).*/\1/p')
+  if [ -n "$pumped" ] && [ "$pumped" -gt 0 ]; then
+    echo "   gui audio: pumped=$pumped samples OK"
+  else
+    echo "   gui audio: FAIL (pumped='$pumped')"; GUIOK=0
+  fi
+  # 4) 60 fps: throttled 600-frame run stays inside the 16.74 ms/frame budget
+  t0=$(date +%s%N)
+  "$GUIBIN" "$ROOT/tests/roms/scroll.gba" --frames 600 --throttle >/dev/null 2>&1 || GUIOK=0
+  t1=$(date +%s%N)
+  ms=$(( (t1 - t0) / 1000000 ))
+  # 600 frames at ~59.73 Hz need ~10.05 s; allow 10.0-13.0 s (CI jitter slack)
+  if [ "$ms" -ge 9800 ] && [ "$ms" -le 13000 ]; then
+    echo "   gui throttle: 600 frames in ${ms} ms (~59.7 fps) OK"
+  else
+    echo "   gui throttle: FAIL (${ms} ms for 600 frames)"; GUIOK=0
+  fi
+  [ "$GUIOK" = "1" ] || fail=1
+  unset SDL_VIDEODRIVER SDL_AUDIODRIVER
+else
+  echo "== gba_gui smoke: skipped (build-gui/gba_gui missing; configure with"
+  echo "   -DGBA_BUILD_GUI=ON -DSDL2_DIR=<sdl2-build> to enable) =="
+fi
 shopt -s nullglob
 for rom in "$ROOT"/tests/roms/*.gba; do
   name="$(basename "$rom" .gba)"

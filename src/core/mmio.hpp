@@ -13,8 +13,9 @@
 //   WO — writes stored; reads return the stored value (stub: real hardware
 //        gives open-bus garbage; documented deviation)
 // Special cases documented by GBATEK:
-//   KEYINPUT (0x04000130, R): reads always return the idle state 0x03FF
-//          ("0=Pressed, 1=Released"; no button mapped yet => all released).
+//   KEYINPUT (0x04000130, R): live key state since Step 14 -- Bus::setKey
+//          feeds setKeysRaw() (raw pressed bits, GBATEK "0=Pressed,
+//          1=Released"); idle reproduces the historical 0x03FF readback.
 //   IF (0x04000202): write-1-to-clear ("Write a 1 bit to reset (acknowledge)
 //          the respective bit"). raiseIrq() lets devices (PPU, Step 06) set
 //          flags; the CPU/Bus clears them by writing 1.
@@ -52,6 +53,9 @@ public:
     // Device hook: set IF flag bits (OR). Used by the PPU from Step 06 on.
     void raiseIrq(uint16_t mask);
 
+    // Step 14: live KEYINPUT state (raw pressed bits; Bus::setKey feeds it).
+    void setKeysRaw(uint16_t raw) { keysRaw_ = raw; }
+
     const MmioReg* find(uint32_t addr) const;      // entry covering addr, or null
     const uint8_t* storage() const { return regs_; }
     static size_t regCount();                      // defined in mmio.cpp (table lives there)
@@ -62,10 +66,12 @@ public:
 private:
     uint8_t regs_[kSize];
     bool covered_[kSize];   // byte covered by a declared register
+    uint16_t keysRaw_ = 0;  // Step 14: raw pressed KEYINPUT bits (0 = idle)
     static const MmioReg kTable[];
 
     bool inWindow(uint32_t a) const { return a >= kBase && a < kBase + kSize; }
     uint8_t readByte(uint32_t off) const;   // off = addr - kBase
+    bool keyInputByte(uint32_t off, uint8_t* v) const;  // Step 14: live keys
     void writeByte(uint32_t off, uint8_t v);
 };
 
