@@ -28,13 +28,31 @@ bool Machine::boot(const std::string& path, const SavOpts& sav) {
     // (verified against SpongeBob).
     cpu.reset(0x08000000u);
     cpu.r[13] = 0x03007FE0u;
+    // KNOWN LATENT BUG (documented 2026-12-12, root-cause session Option a):
+    // the core convention is r[15] == fetch_addr + 8 (stepArm fetches at
+    // r[15]-8), and reset() already set r[15] = romBase + 8 = 0x08000008, so
+    // the FIRST fetch should land on the cart entry branch at 0x08000000.
+    // This overwrite to 0x08000000 instead makes the first two fetches hit
+    // unmapped 0x07fffff8/0x07fffffc; OPEN_BUS=0 -> andeq NOPs, harmless on
+    // every platform (deterministic), but wrong and fragile.  REMOVING the
+    // overwrite was tested 2026-12-12: all golden PNGs stay byte-identical,
+    // but scroll/affine trace logs and the fifo_stress WAV pick up a 2-cycle
+    // phase shift -> deferred (needs golden re-record + user sign-off).
     cpu.r[15] = 0x08000000u;
     cpu.ime = false;
     cpu.cpsr &= ~0x80u;
+    booted = true;
     return true;
 }
 
 void Machine::runToCycle(uint64_t target, uint64_t hbEvery) {
+    if (!booted) {
+        // Never step a CPU that was never reset: r[] would be zero and the
+        // first fetch would land at 0xfffffff8 (the Windows parked-CPU
+        // signature).  Loud refusal instead.
+        std::fprintf(stderr, "Machine::runToCycle: boot() has not succeeded -- refusing to step an un-reset CPU\n");
+        return;
+    }
     uint64_t lastHb = 0;
     while (cpu.cycles < target) {
         uint32_t c = cpu.step();

@@ -50,6 +50,11 @@ public:
     std::string romPath;
     std::string savPath;   // resolved .sav path used by boot()
     bool savLoaded = false;
+    // Windows-boot-crash hardening (Option a, 2026-12-12): boot() failing must
+    // never leave a zeroed CPU that runToCycle()/runFrame() would happily step
+    // (fetch at r[15]-8 = 0xfffffff8 -- the exact parked Windows signature).
+    // The guard below turns that silent failure into a loud refusal.
+    bool booted = false;
 
 private:
     Machine(const Machine&) = delete;

@@ -901,3 +901,20 @@ Speicher/Stack-Layout/Strict-Aliasing) im Core. Nächstes candidates:
 (a) Ring-Dump mit capstone disen → Bad-PC root-causen, oder
 (b) ROM-Identität Linux↔Windows einengen (identisches ROM, beide Builds,
 Frames 1-600 Pixelweise vergleichen).
+
+## Session 2026-12-12 (fortgesetzt): Option (a) — Windows-Boot-Crash root-geurteilt
+
+- Ring-Dump (ringdump.cpp + capstone): Boot-Flow = Entry-Branch ->
+  Palette-Fill-Loop @0x087fb268; Instr ~657 = Mitte des harmlosen Loops.
+- **Root Cause:** Windows-Park-Signatur `pc=0xfffffff8/sp=0` = `r[15]=0,
+  r[13]=0` = CPU ohne `reset()` gesteppt = `boot()`-Fehlschlag ignoriert
+  (Rig trieb `Machine` direkt). CLI/GUI prüfen korrekt.
+- **Fix:** `Machine::booted`-Flag + `runToCycle`-Guard (laute Ablehnung).
+  Guard-Test GUARD_OK (3x Ablehnung, boot(false) bei fehlender ROM).
+- **Latent:** boot() `r[15]`-Overwrite widerspricht Pipeline-Konvention +
+  eigenem Comment; erste 2 Fetches auf unmapped 0x07fffff8 (OPEN_BUS=0 ->
+  harmlose NOPs, deterministisch). Fix getestet: PNGs byte-identisch, aber
+  scroll/affine-Trace + fifo_stress.wav 2-Zyklus-Phasenverschiebung ->
+  zurueuggestellt + dokumentiert, wartet auf Re-Record-Signoff.
+- Suite nach Revert: `all ROMs OK (golden-verified)`, Goldens byte-identisch
+  zu HEAD (git checkout tests/golden).

@@ -731,3 +731,40 @@ All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
   ROM-Identität Linux-vs-Windows ungeprüft.
 - `scripts/debug-rig.py` selbst ist untracked; Entscheidung, ob es ins
   Repo soll, liegt bei Eric.
+
+## Windows-Boot-Crash root-geurteilt (Option a, 2026-12-12)
+
+**Methode:** Ring-Dump-Rig (`/workspace/ringdump.cpp`, statisch gegen
+`libgba_core.a`, `Cpu::traceInstr`-Hook) + Capstone-Disassembly
+(`/workspace/disasm_ring.py`) der ersten 800 SpongeBob-Boot-Instruktionen.
+
+**Boot-Flow (verifiziert):** Reset -> `b #0x87fb200` (Cart-Entry) ->
+`bl 0x87fb25c` -> Palette-Fill-Loop (`str r1,[r0],#4` / `subs r5,#1` /
+`bne`, 256x nach 0x5000000) bei 0x087fb268..270. Instr ~657 (die
+Windows-Crash-Marke) liegt mitten in diesem harmlosen Fill-Loop.
+
+**Root Cause des Windows-Park-Zustands (`pc=0xfffffff8`, `sp=0`):**
+Der Signature-Dekodierer `pc = r[15] - 8` (heartbeat + stepArm) liefert
+`0xfffffff8` NUR wenn `r[15] == 0`; `sp=0` nur wenn `r[13] == 0`. Da alle
+`Cpu`-Member in-class mit `= {}` initialisiert sind, bedeutet das exakt:
+**CPU wurde ohne `Cpu::reset()` gesteppt** d.h. `Machine::boot()` wurde
+übersprungen bzw. sein `false`-Rückgabewert ignoriert (der Windows-Rig
+hatte `Machine` direkt getrieben). CLI (`gba_run`) und GUI
+(`gba_load_rom != 0`) prüfen den Rückgabewert korrekt — nur ad-hoc-Rigs
+nicht.
+
+**Hardening (commitiert):** `Machine::booted`-Flag; `runToCycle()` verweigert
+lautes Steppen eines nicht-gebooteten CPU (fprintf + return). Guard-Test
+`/workspace/guard_test.cpp`: runToCycle/runFrame ohne boot -> 3x Ablehnung,
+`boot()` mit fehlender ROM -> false, danach weiterhin Ablehnung. GUARD_OK.
+
+**Latenter Fund (dokumentiert, Fix zurueckgestellt):** `Machine::boot()`
+setzt nach `cpu.reset(0x08000000)` (das `r[15]=romBase+8` nach Pipeline-
+Konvention setzt) `r[15]` zurueck auf `0x08000000` — entgegen seiner OWN
+comments ("PC = cart entry branch"). Folge: die ersten zwei Fetches landen
+auf unmapped `0x07fffff8/0x07fffffc`; `OPEN_BUS=0` (hardcodiert, plattform-
+deterministisch) -> andeq-NOPs, harmlos UEBERALL. Entfernt man den
+Overwrite (getestet 2026-12-12): alle Golden-PNGs byte-identisch, aber
+`scroll`/`affine`-Trace-Logs und `fifo_stress.wav` nehmen eine 2-Zyklus-
+Phasenverschiebung -> zurueuggestellt, wartet auf Golden-Re-Record +
+Eric-Signoff. **Das ist NICHT die Windows-Crash-Ursache** (deterministisch).
