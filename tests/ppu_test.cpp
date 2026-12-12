@@ -273,6 +273,138 @@ static void test_integration() {
     CHECK(ppuA.totalCycles() == Ppu::kFrameCycles, "integration: cycle counter exact");
 }
 
+
+// ------------------------------------------------------------- Step 07: windows
+// Solid BG0 helper: every map cell -> tile 0 (all pixels idx 2) so BG0 fills
+// the screen with palette colour 2; backdrop = palette colour 0.
+static void setupSolidBg0(Bus& bus) {
+    write16(bus, 0x04000000, 0x0100, 0);            // mode 0 | BG0 enable
+    write16(bus, 0x04000008, 0x00 | (1 << 2), 0);   // BGCNT0: prio 0, char base 1, screen base 0
+    for (int i = 0; i < 16; i++) vram16(bus, 0x4000 + i * 2, 0x2222);  // tile 0: all idx 2
+    for (int i = 0; i < 1024; i++) vram16(bus, i * 2, 0);              // whole map -> tile 0
+    pal16(bus, 2 * 2, 0x1234);                      // colour 2 = BG0 fill
+    pal16(bus, 0,     0xABCD);                      // backdrop
+}
+
+static void test_windows() {
+    Bus bus; Ppu ppu(&bus); bus.attachPpu(&ppu);
+    setupSolidBg0(bus);
+    // Baseline: windowing off -> BG0 everywhere.
+    ppu.renderLineNow(0);
+    CHECK(ppu.fb()[0] == 0x1234, "win: baseline BG0 solid");
+    ppu.renderLineNow(100);
+    CHECK(ppu.fb()[100 * 240 + 200] == 0x1234, "win: baseline BG0 solid (far pixel)");
+
+    // WIN0 covering x[10,100), y[10,50).  WININ allows BG0 inside; WINOUT
+    // (outside) disallows BG0 -> outside WIN0 shows the backdrop.
+    write16(bus, 0x04000000, 0x0100 | (1 << 13), 0); // mode0 | BG0 | WIN0 enable
+    write16(bus, 0x04000040, (10 << 8) | 100, 0);    // WIN0H: X1=10, X2=100
+    write16(bus, 0x04000044, (10 << 8) | 50, 0);     // WIN0V: Y1=10, Y2=50
+    write16(bus, 0x04000048, 0x0001, 0);             // WININ: BG0 allowed inside (bit 0)
+    write16(bus, 0x0400004A, 0x0000, 0);             // WINOUT: no BG outside
+    ppu.renderLineNow(20);                           // line inside WIN0 y-range
+    CHECK(ppu.fb()[20 * 240 + 50] == 0x1234, "win: inside WIN0 BG0 visible");
+    CHECK(ppu.fb()[20 * 240 + 150] == 0xABCD, "win: outside WIN0 (x) BG0 masked -> backdrop");
+    ppu.renderLineNow(60);                           // line outside WIN0 y-range
+    CHECK(ppu.fb()[60 * 240 + 50] == 0xABCD, "win: outside WIN0 (y) BG0 masked -> backdrop");
+
+    // Half-open edges: right/bottom excluded.
+    ppu.renderLineNow(20);
+    CHECK(ppu.fb()[20 * 240 + 99] == 0x1234, "win: x=99 (X2-1) inside");
+    CHECK(ppu.fb()[20 * 240 + 100] == 0xABCD, "win: x=100 (X2) outside (exclusive)");
+    ppu.renderLineNow(49);
+    CHECK(ppu.fb()[49 * 240 + 50] == 0x1234, "win: y=49 (Y2-1) inside");
+    ppu.renderLineNow(50);
+    CHECK(ppu.fb()[50 * 240 + 50] == 0xABCD, "win: y=50 (Y2) outside (exclusive)");
+
+    // WIN0 beats WIN1 on overlap.  WIN1 x[50,200), y[10,50); WIN1 mask
+    // disallows BG0, WIN0 mask allows it.
+    write16(bus, 0x04000000, 0x0100 | (1 << 13) | (1 << 14), 0); // + WIN1 enable
+    write16(bus, 0x04000042, (50 << 8) | 200, 0);    // WIN1H: X1=50, X2=200
+    write16(bus, 0x04000046, (10 << 8) | 50, 0);     // WIN1V: Y1=10, Y2=50
+    write16(bus, 0x04000048, 0x0001, 0);             // WININ: WIN0 BG0 on (bit0), WIN1 BG0 off (bits 8-11)
+    ppu.renderLineNow(20);
+    CHECK(ppu.fb()[20 * 240 + 60] == 0x1234, "win: WIN0 beats WIN1 on overlap (x=60 in both)");
+    CHECK(ppu.fb()[20 * 240 + 150] == 0xABCD, "win: WIN1-only region (x=150) masks BG0");
+}
+
+// ------------------------------------------------------------- Step 07: color effects
+static void test_color_effects() {
+    Bus bus; Ppu ppu(&bus); bus.attachPpu(&ppu);
+    setupSolidBg0(bus);
+    pal16(bus, 2 * 2, 0x001F);                       // BG0 colour = pure red (R31 G0 B0)
+    ppu.renderLineNow(0);
+    CHECK(ppu.fb()[0] == 0x001F, "fx: baseline BG0 red");
+
+    // Brightness increase (mode 2), 1st target BG0 (bit 0), EVY=16 -> white.
+    write16(bus, 0x04000050, (2 << 6) | (1 << 0), 0); // BLDCNT: mode 2 | BG0 1st target
+    write16(bus, 0x04000054, 16, 0);                   // BLDY: EVY=16
+    ppu.renderLineNow(0);
+    CHECK(ppu.fb()[0] == 0x7FFF, "fx: brighten EVY=16 -> white");
+
+    // EVY=8 -> halfway: G,B rise to 15 (R stays 31) -> (31,15,15)=0x3DFF.
+    write16(bus, 0x04000054, 8, 0);
+    ppu.renderLineNow(0);
+    CHECK(ppu.fb()[0] == 0x3DFF, "fx: brighten EVY=8 -> (31,15,15)");
+
+    // EVY=0 -> unchanged.
+    write16(bus, 0x04000054, 0, 0);
+    ppu.renderLineNow(0);
+    CHECK(ppu.fb()[0] == 0x001F, "fx: brighten EVY=0 -> unchanged");
+
+    // Brightness decrease (mode 3), EVY=16 -> black.
+    write16(bus, 0x04000050, (3 << 6) | (1 << 0), 0); // mode 3 | BG0
+    write16(bus, 0x04000054, 16, 0);
+    ppu.renderLineNow(0);
+    CHECK(ppu.fb()[0] == 0x0000, "fx: darken EVY=16 -> black");
+
+    // Mode 0 (off) -> no effect even with EVY=16.
+    write16(bus, 0x04000050, 0x0000, 0);
+    write16(bus, 0x04000054, 16, 0);
+    ppu.renderLineNow(0);
+    CHECK(ppu.fb()[0] == 0x001F, "fx: mode 0 -> no effect");
+
+    // Wrong target (BG1, bit 1) -> BG0 unchanged.
+    write16(bus, 0x04000050, (2 << 6) | (1 << 1), 0); // mode 2 | BG1 1st target
+    write16(bus, 0x04000054, 16, 0);
+    ppu.renderLineNow(0);
+    CHECK(ppu.fb()[0] == 0x001F, "fx: target BG1 does not affect BG0");
+
+    // Backdrop (BD, bit 5) brightness on a transparent BG.
+    {
+        Bus b2; Ppu p2(&b2); b2.attachPpu(&p2);
+        write16(b2, 0x04000000, 0x0100, 0);           // mode 0 | BG0
+        write16(b2, 0x04000008, 0x00 | (1 << 2), 0);   // BGCNT0 char base 1
+        for (int i = 0; i < 16; i++) vram16(b2, 0x4000 + i * 2, 0x0000); // tile 0 transparent
+        vram16(b2, 0, 0);                              // map -> transparent tile
+        pal16(b2, 0, 0x001F);                           // backdrop = red
+        p2.renderLineNow(0);
+        CHECK(p2.fb()[0] == 0x001F, "fx: backdrop baseline red");
+        write16(b2, 0x04000050, (2 << 6) | (1 << 5), 0); // mode 2 | BD 1st target
+        write16(b2, 0x04000054, 16, 0);
+        p2.renderLineNow(0);
+        CHECK(p2.fb()[0] == 0x7FFF, "fx: backdrop brighten EVY=16 -> white");
+    }
+
+    // Window effect-bit gating: WIN0 effect bit OFF -> no fade inside;
+    // WINOUT effect bit ON -> fade outside.
+    {
+        Bus b3; Ppu p3(&b3); b3.attachPpu(&p3);
+        setupSolidBg0(b3);
+        pal16(b3, 2 * 2, 0x001F);                       // BG0 red
+        write16(b3, 0x04000000, 0x0100 | (1 << 13), 0); // BG0 | WIN0
+        write16(b3, 0x04000040, (0 << 8) | 100, 0);     // WIN0H: X1=0, X2=100
+        write16(b3, 0x04000044, (0 << 8) | 160, 0);     // WIN0V: Y1=0, Y2=160
+        write16(b3, 0x04000048, 0x0001, 0);             // WININ: BG0 on, effect OFF (bit5=0)
+        write16(b3, 0x0400004A, 0x0001 | (1 << 5), 0);  // WINOUT: BG0 on, effect ON (bit5=1)
+        write16(b3, 0x04000050, (2 << 6) | (1 << 0), 0);// mode 2 | BG0 target
+        write16(b3, 0x04000054, 16, 0);                 // EVY=16
+        p3.renderLineNow(20);
+        CHECK(p3.fb()[20 * 240 + 50] == 0x001F, "fx-gate: inside WIN0 (effect off) -> no fade");
+        CHECK(p3.fb()[20 * 240 + 150] == 0x7FFF, "fx-gate: outside WIN0 (effect on) -> fade");
+    }
+}
+
 int main() {
     test_timing();
     test_mode3();
@@ -281,6 +413,8 @@ int main() {
     test_objs();
     test_mode45();
     test_forced_blank();
+    test_windows();
+    test_color_effects();
     test_integration();
     std::printf("gba_ppu_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;

@@ -32,13 +32,19 @@
 //     priority vs BG (OBJ wins ties per GBATEK) and vs OBJ (lower index
 //     wins ties).
 //   - Forced blank (DISPCNT bit 7) -> white line.
+//   - Step 07: Windows WIN0/WIN1 + outside region (DISPCNT bits 13-14,
+//     WIN0H/V, WIN1H/V, WININ/WINOUT masks; WIN0 > WIN1 > outside priority;
+//     a layer shows only if BOTH its DISPCNT master bit and the region mask
+//     bit are set).
+//   - Step 07: color special effects -- brightness increase/decrease (BLDCNT
+//     mode 2/3 + BLDY EVY 0..16), gated by the region effect bit; backdrop
+//     (BD 1st-target bit 5) included.
 //
 // NOT implemented (later steps; documented deviations in WORKSTATE.md):
-//   - Affine BG2/BG3 + rotation/scaling (Step 07): mode 1 BG2, mode 2 ->
-//     backdrop only; OBJs with attr0 bit 8 (rot/scal) are skipped.
-//   - Windows (Step 07), OBJ window / semi-transparent OBJ blending (Step
-//     08: rendered as normal opaque OBJs), mosaic (ignored), color special
-//     effects (ignored), audio DMA/AFR (Step 10).
+//   - Affine BG2/BG3 + rotation/scaling (Step 07, later checkpoint): mode 1
+//     BG2, mode 2 -> backdrop only; OBJs with attr0 bit 8 (rot/scal) skipped.
+//   - OBJ-window region (DISPCNT bit 15), alpha blending (BLDCNT mode 1) +
+//     semi-transparent OBJs, mosaic, audio DMA/AFR -- later checkpoints.
 //   - CPU access windows (VRAM/OAM/palette H/VBlank restrictions, DISPCNT
 //     bit 5) not enforced -- real hardware inserts waitstates without data
 //     loss, so unrestricted access is observationally equivalent here.
@@ -104,9 +110,19 @@ private:
 
     // Text-mode BG layer merge state (per line).
     struct BgPixel { bool opaque; uint8_t prio; uint16_t col; };
-    void renderTextBg(int bg, int line, BgPixel* px) const;
+    // Step 07: per-pixel window-region mask (GBATEK "LCD I/O Window
+    // Feature"): which BGs / OBJ / color special effects may be drawn at
+    // this pixel.
+    struct WinMask { uint8_t bg;   // bit i = BGi allowed in this region
+                     bool  obj;    // OBJ allowed
+                     bool  effect; // color special effect allowed
+    };
+    void computeWinMasks(int line, uint16_t dc, WinMask* out) const;
+    static uint16_t applyFade(uint16_t col, int mode, int evy); // brightness +/-
+    void renderTextBg(int bg, int line, const WinMask* wm, BgPixel* px) const;
     // OBJ pass; composites over the BG state (text) or directly (bitmap).
-    void renderObjs(int line, int mode, const BgPixel* bgPx, uint32_t* row) const;
+    void renderObjs(int line, int mode, const WinMask* wm, uint16_t backdrop,
+                    const BgPixel* bgPx, uint32_t* row) const;
 };
 
 } // namespace gba

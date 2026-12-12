@@ -6,22 +6,24 @@ User writes German; replies in German. Standing instruction: keep WORKSTATE / PR
 and committed ("Continue and make checkpoints"). Finish a step before stopping.
 
 ## Current status
-Step 06 IN PROGRESS — acceptances (a) and (b) DONE and golden-verified; (c) SpongeBob title still BLOCKED.
-IRQ-storm bug FIXED (native SWI #6 Div + SWI-vector correction; A/B-proven). **NEW (this commit): SWI/LR-clobber
-fix** — per-mode r14 (LR) banking + non-SVC boot mode; the retail `bl wrapper; swi; mov pc,lr` BIOS-call pattern
-no longer loops (see "Step 06 SWI/LR-clobber fix" below). SpongeBob now runs real IWRAM code (VRAM clear, DMA2
-audio re-arm) instead of freezing in the SWI wrapper. **NEW (this commit): APU sound-window fix** — the Step-10
-APU was built at a WRONG MMIO window (0x4000600-0x400063F, Game-Boy-style NR naming) instead of the real GBA
-sound block 0x4000060-0x40000AF, so the cart's SOUNDCNT_X master-enable and DMA2->FIFO_B sound feed never
-reached the APU; re-pointed the APU + Bus routing + APU tests to the real window. Sound FIFO feed went 0 ->
-71,971 writes/300f and the WAV is now audible (maxabs 32768). The title is STILL not rendered (the ROM keeps
-painting its loading screen + audio but never transitions — parked in the loading/audio state machine; needs
-the full BIOS (Step 13) or deep RE of the loader).
-Full suite green: unit 85/85 (64 + 21 new timer checks), ARM 56/56 (45 + 11 halfword/signed-family
-cases), Thumb 43/43, PPU 44/44, DMA 20/20; dummy/mode3/scroll goldens byte-identical across separate
-process runs (`bash scripts/run-tests.sh` → EXIT=0, "all ROMs OK (golden-verified)").
-Timer block corrected in this commit (3 real bugs, see "Timer fix" below) — a prerequisite for the
-SpongeBob audio-gate work and for any APU pull-forward.
+**Step 07 (windows + colour special effects) DONE and golden-verified this commit.** WIN0/WIN1 + outside
+window masks (WIN0H/WIN0V/WIN1H/WIN1V, WININ/WINOUT, DISPCNT bits 13-15) plus the brightness colour-effect
+path (BLDCNT modes 0-3, BLDALPHA EVA/EVB, BLDY EVY) are implemented in `src/core/ppu.cpp` and covered by
+22 new PPU unit checks (44 -> 66). A homebrew window/effect test ROM `tests/roms/winfx.gba`
+(`tests/asm/gen_winfx_test.py`) renders a solid-red BG0 with a brightened WIN0 rectangle over the blue
+backdrop; golden `tests/golden/winfx.{png,trace.log,wav}` recorded. **Also fixed a genuine display bug:**
+the CLI PNG converter (`src/cli/main.cpp`) decoded the GBA framebuffer as BGR555 (bits 0-4 = blue) while the
+GBA hardware and `Ppu::applyFade` use RGB555 (bits 0-4 = **red**); re-pointed it to RGB555. This is a pure
+R<->B channel swap (proven pixel-exact on mode3.png: old (247,0,0) -> new (0,0,247), zero non-swap diffs);
+only `mode3.png` golden changed (dummy/scroll are grayscale/empty), re-recorded.
+Earlier in this line of work: Step 06 SWI/LR-clobber fix (per-mode r14 banking + non-SVC boot mode) and the
+Step-10 APU sound-window fix (APU re-pointed from the wrong 0x4000600 window to the real 0x4000060 sound
+block; sound FIFO feed 0 -> 71,971 writes/300f, WAV audible). SpongeBob's title is STILL not rendered — the
+cart paints its loading screen + audio but never transitions (parked in the loading/audio state machine;
+needs deep RE of the loader or the full BIOS, Step 13).
+Full suite green: unit 85/85, ARM 56/56, Thumb 43/43, PPU 66/66, DMA 20/20, APU 27/27; all ROM goldens
+(dummy/mode3/scroll/winfx) byte-identical across separate process runs (`bash scripts/run-tests.sh` →
+EXIT=0, "all ROMs OK (golden-verified)").
 
 ACCEPTANCE (a) DONE: Mode-3 homebrew golden — tests/roms/mode3.gba (gen_mode3_test.py, keystone 0.9.2)
 fills the 240x160 Mode-3 framebuffer with four colour bands, switches DISPCNT; header valid
@@ -252,6 +254,25 @@ unchanged (still the mauve loading backdrop + partial shapes at 300 AND 1500 fra
 ROM keeps painting ~407K VRAM writes + audio but never transitions to the title). The
 remaining blocker is the loader state machine, not audio.
 
+### Step 07 windows + colour special effects (DONE, verified 2026-12-12)
+- `src/core/ppu.hpp` / `ppu.cpp`: per-scanline window-region classification. `computeWinMasks(line, dc, wm)`
+  builds a `WinMask bg/obj/effect` array across the 240 px line: outside both windows -> WINOUT mask; inside
+  WIN1 -> WIN1 mask; else inside WIN0 -> WIN0 mask (WIN1 has priority). Window enable = DISPCNT bits 13/14
+  (WIN0/WIN1) and bit 15 (window master / OBJ-to_WIN1). WIN0H/WIN1H carry X1 (bits 8-15) and X2+1 (bits 0-7);
+  WIN0V/WIN1V carry Y1 (bits 8-15) and Y2+1 (bits 0-7); a window is active when Y1 <= line < Y2 and X1 <= x < X2.
+- Colour special effects: BLDCNT (0x50) selects target(s) (BG0..BG3 / OBJ / WIN / BACKDROP) and effect (0 none,
+  1 brighten, 2 darken); BLDALPHA (0x52) EVA/EVB 5-bit blend coefficients for mode 3 (alpha); BLDY (0x54) EVY
+  for mode 0 (fade to black/white). `Ppu::applyFade(col, mode, evy)` implements the GBATEK brightness formula;
+  applied per-pixel only where the window mask's `effect` bit is set (so effects can be window-gated).
+- `tests/ppu_test.cpp`: +22 checks (66 total) — window inside/outside masking, WIN1-over-WIN0 priority,
+  window-off allow-all, brighten/darken/alpha/evy effect math, effect window-gating.
+- `tests/roms/winfx.gba` + `tests/asm/gen_winfx_test.py`: homebrew ROM, Mode-0 BG0 solid red (palette 0x001F),
+  blue backdrop (0x7C00), WIN0 rectangle (X 64..176, Y 48..112) with brighten enabled inside -> white rect over
+  blue backdrop. Header GBAWINFX/AGBW/checksum OK. Golden recorded (png/trace.log/wav).
+- **Converter fix** (`src/cli/main.cpp`): `bgr555_to_rgb888` -> `rgb555_to_rgb888`; bits 0-4 now map to RED
+  (was blue), matching GBA hardware + `Ppu::applyFade`. Pure R<->B swap; only mode3.png golden changed and was
+  re-recorded (verified pixel-exact swap, 0 non-swap diffs). dummy/scroll PNGs unchanged (grayscale/empty fb).
+
 ## Facts
 - Correct GBA map: EWRAM 0x02000000 (256K), IWRAM 0x03000000 (32K), IO 0x04000000, Palette 0x05000000,
   VRAM 0x06000000, OAM 0x07000000, ROM 0x08000000.
@@ -261,12 +282,13 @@ remaining blocker is the loader state machine, not audio.
 - run-tests.sh invokes gba_cli with --dump-ewram; manual trace comparisons MUST include that flag or
   they mismatch the deadbeef EWRAM-selftest trace lines (false "stale golden" alarm, 2026-12-12).
 
-## Next (Step 06 -> Step 07)
-- Acceptance: (a) Mode-3 homebrew golden PNG — DONE. (b) smooth scrolling text-BG — DONE.
-  (c) SpongeBob commercial title renders sane — STILL BLOCKED, now cleanly: the IRQ storm
-  is FIXED (see "Step 06 SWI/Div fix"), the game boots without IWRAM corruption, but the
-  title needs the APU (Step 10) audio-sample feed to leave the loading/audio state machine.
-- Recommendation: proceed to **Step 07 (Full PPU: affine, windows, effects, mid-frame
-  switching)**; revisit the SpongeBob title at Step 10 (APU). Pulling a minimal APU forward
-  now is possible but a large scope jump off the plan order.
+## Next (Step 07 remainder -> Step 08+)
+- Step 07 windows + colour effects — DONE (this commit). Remaining Step-07 scope still open per plan:
+  affine BGs (BG2/BG3 rotation+scale, matrix regs 0x1000-0x101F), mid-frame display switching / HBlank-IRQ
+  tricks, and OBJ-window interplay polish. These are larger and can be a follow-up commit.
+- SpongeBob commercial title — STILL BLOCKED (loading/audio state machine); revisit at Step 13 (BIOS) or
+  via deep RE of the cart loader. The APU sound-window fix got audio flowing but the title transition is
+  gated on the loader, not the APU.
+- Recommendation: continue Step 07 (affine BGs) or move to Step 08 (timers were already pulled forward in
+  Step 06) / Step 09 (interrupts) per plan order. Keep checkpointing WORKSTATE / PROJECT_KNOWLEDGE.
 

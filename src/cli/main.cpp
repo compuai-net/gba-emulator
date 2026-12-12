@@ -25,11 +25,13 @@ static void usage() {
         "      --wav <path>      write audio ring as 48 kHz mono 16-bit WAV\n");
 }
 
-// BGR555 (GBA framebuffer word) -> RGB888 triple.
-static inline void bgr555_to_rgb888(uint32_t v, uint8_t* dst) {
-    uint32_t b5 = v & 0x1Fu;
+// RGB555 (GBA framebuffer/palette word) -> RGB888 triple.
+// The GBA stores 15-bit colour as R in bits 0-4, G in bits 5-9, B in bits 10-14
+// (red = 0x001F, green = 0x03E0, blue = 0x7C00), matching Ppu::applyFade.
+static inline void rgb555_to_rgb888(uint32_t v, uint8_t* dst) {
+    uint32_t r5 = v & 0x1Fu;
     uint32_t g5 = (v >> 5) & 0x1Fu;
-    uint32_t r5 = (v >> 10) & 0x1Fu;
+    uint32_t b5 = (v >> 10) & 0x1Fu;
     dst[0] = (uint8_t)((r5 << 3) | (r5 >> 2));
     dst[1] = (uint8_t)((g5 << 3) | (g5 >> 2));
     dst[2] = (uint8_t)((b5 << 3) | (b5 >> 2));
@@ -39,7 +41,7 @@ static bool writePng(const std::string& path, const std::vector<uint32_t>& fb) {
     static std::vector<uint8_t> rgb;
     rgb.resize(fb.size() * 3);
     for (size_t i = 0; i < fb.size(); i++)
-        bgr555_to_rgb888(fb[i], &rgb[i * 3]);
+        rgb555_to_rgb888(fb[i], &rgb[i * 3]);
     return stbi_write_png(path.c_str(), 240, 160, 3, rgb.data(), 240 * 3) != 0;
 }
 

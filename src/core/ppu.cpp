@@ -120,29 +120,101 @@ void Ppu::endLine() {
 }
 
 // ------------------------------------------------------------- rendering
+// Step 07: window feature + color special effects (brightness).
+//
+// Window feature (GBATEK "LCD I/O Window Feature"): DISPCNT bits 13-15 enable
+// the WIN0 / WIN1 / OBJ-window regions; when any region is enabled the
+// "outside of windows" region is active as well.  Every pixel is classified
+// into exactly one region (WIN0 > WIN1 > OBJ-window > outside) and that
+// region's six-bit WININ/WINOUT mask (BG0-3, OBJ, color-effect) decides which
+// layers/effects may be drawn there, AND-ed with the DISPCNT master enables.
+// The OBJ-window region (DISPCNT bit 15) is not modelled yet -- its pixels
+// fall through to the outside region.
+//
+// Color special effects (GBATEK "LCD I/O Color Special Effects"): BLDCNT
+// bits 6-7 pick the mode (0=off, 1=alpha blend, 2=brighten, 3=darken), bits
+// 0-5 the 1st target (BG0-3, OBJ, backdrop), bits 8-13 the 2nd target.  The
+// brightness modes 2/3 use BLDY (EVY 0..16) per 5-bit channel:
+//   increase  I = I + ((31-I)*EVY)>>4        decrease  I = I - ((I*EVY)>>4)
+// applied to the selected 1st-target layers, gated by the region's effect bit
+// (with windowing disabled they apply globally).  Alpha blend (mode 1) and
+// semi-transparent OBJs are deferred to a later Step-07 checkpoint.
+void Ppu::computeWinMasks(int line, uint16_t dc, WinMask* out) const {
+    if ((dc & 0xE000u) == 0) {                    // windowing disabled: allow all
+        for (int x = 0; x < kScreenW; x++) {
+            out[x].bg = 0xF; out[x].obj = true; out[x].effect = true;
+        }
+        return;
+    }
+    uint16_t w0h = io16(0x40), w1h = io16(0x42);
+    uint16_t w0v = io16(0x44), w1v = io16(0x46);
+    uint16_t winin = io16(0x48), winout = io16(0x4A);
+    // WINxH: bits 8-15 = X1 (left), bits 0-7 = X2 (rightmost + 1).  Garbage
+    // X2>240 or X1>X2 -> X2=240 (GBATEK).  WINxV: Y1 (top) / Y2 (bottom + 1).
+    int x10 = (w0h >> 8) & 0xFF, x20 = w0h & 0xFF; if (x20 > 240 || x10 > x20) x20 = 240;
+    int y10 = (w0v >> 8) & 0xFF, y20 = w0v & 0xFF; if (y20 > 160 || y10 > y20) y20 = 160;
+    int x11 = (w1h >> 8) & 0xFF, x21 = w1h & 0xFF; if (x21 > 240 || x11 > x21) x21 = 240;
+    int y11 = (w1v >> 8) & 0xFF, y21 = w1v & 0xFF; if (y21 > 160 || y11 > y21) y21 = 160;
+    bool w0en = (dc >> 13) & 1, w1en = (dc >> 14) & 1;
+    for (int x = 0; x < kScreenW; x++) {
+        int region;                                // 0=WIN0, 1=WIN1, 2=outside
+        if (w0en && x >= x10 && x < x20 && line >= y10 && line < y20)      region = 0;
+        else if (w1en && x >= x11 && x < x21 && line >= y11 && line < y21) region = 1;
+        else                                                              region = 2;
+        if (region == 0) {
+            out[x].bg = (winin >> 0) & 0xF;  out[x].obj = (winin >> 4) & 1;  out[x].effect = (winin >> 5) & 1;
+        } else if (region == 1) {
+            out[x].bg = (winin >> 8) & 0xF;  out[x].obj = (winin >> 12) & 1; out[x].effect = (winin >> 13) & 1;
+        } else {
+            out[x].bg = (winout >> 0) & 0xF; out[x].obj = (winout >> 4) & 1; out[x].effect = (winout >> 5) & 1;
+        }
+    }
+}
+
+// Brightness color special effect (modes 2/3).  col is RGB555 (R 0-4, G 5-9,
+// B 10-14); each channel is moved toward white (mode 2) / black (mode 3) by
+// EVY/16 and clamped to 0..31.
+uint16_t Ppu::applyFade(uint16_t col, int mode, int evy) {
+    int r = col & 0x1F, g = (col >> 5) & 0x1F, b = (col >> 10) & 0x1F;
+    if (mode == 2) {                                // brightness increase
+        r += ((31 - r) * evy) >> 4; g += ((31 - g) * evy) >> 4; b += ((31 - b) * evy) >> 4;
+    } else {                                        // mode 3: brightness decrease
+        r -= (r * evy) >> 4; g -= (g * evy) >> 4; b -= (b * evy) >> 4;
+    }
+    if (r < 0) r = 0; else if (r > 31) r = 31;
+    if (g < 0) g = 0; else if (g > 31) g = 31;
+    if (b < 0) b = 0; else if (b > 31) b = 31;
+    return (uint16_t)((b << 10) | (g << 5) | r);
+}
+
 void Ppu::renderLine(int line) {
     uint16_t dc = io16(0x00);
     uint32_t* row = fb_ + (size_t)line * kScreenW;
 
-    if (dc & 0x0080u) {                       // forced blank: white line
+    if (dc & 0x0080u) {                             // forced blank: white line
         for (int x = 0; x < kScreenW; x++) row[x] = kWhite;
         return;
     }
     int mode = dc & 0x0007;
-    uint16_t backdrop = pal16(0);             // BG palette 0, color 0
+    uint16_t backdrop = pal16(0);                   // BG palette 0, color 0
+
+    // Step 07: per-pixel window-region masks (all-allow when windowing off).
+    WinMask wm[kScreenW];
+    computeWinMasks(line, dc, wm);
+
     for (int x = 0; x < kScreenW; x++) row[x] = backdrop;
 
     BgPixel px[kScreenW];
     for (int x = 0; x < kScreenW; x++) { px[x].opaque = false; px[x].prio = 3; px[x].col = 0; }
 
     if (mode <= 2) {
-        // Text modes. Mode 0: BG0-3; mode 1: BG0/BG1 (BG2 affine = Step 07);
-        // mode 2: affine only -> backdrop until Step 07.
+        // Text modes. Mode 0: BG0-3; mode 1: BG0/BG1 (BG2 affine = later Step
+        // 07 checkpoint); mode 2: affine only -> backdrop for now.
         int bgMask = 0;
         if (mode == 0) bgMask = (dc >> 8) & 0x0F;
         else if (mode == 1) bgMask = 0x03;
         for (int bg = 0; bg < 4; bg++)
-            if ((bgMask >> bg) & 1) renderTextBg(bg, line, px);
+            if ((bgMask >> bg) & 1) renderTextBg(bg, line, wm, px);
     } else if (mode == 3) {
         // 16-bit bitmap at 0x06000000, 480 bytes/line, no transparency.
         for (int x = 0; x < kScreenW; x++) {
@@ -154,7 +226,7 @@ void Ppu::renderLine(int line) {
         uint32_t frame = ((dc >> 4) & 1u) ? 0xA000u : 0u;
         for (int x = 0; x < kScreenW; x++) {
             uint8_t idx = vram8(frame + (uint32_t)line * 160u + (uint32_t)x);
-            if (idx == 0) continue;           // transparent -> backdrop
+            if (idx == 0) continue;                 // transparent -> backdrop
             px[x].opaque = true; px[x].prio = 3;
             px[x].col = pal16((uint32_t)idx * 2u);
         }
@@ -167,17 +239,17 @@ void Ppu::renderLine(int line) {
         }
     }
 
-    renderObjs(line, mode, px, row);
+    renderObjs(line, mode, wm, backdrop, px, row);
 }
 
-void Ppu::renderTextBg(int bg, int line, BgPixel* px) const {
+void Ppu::renderTextBg(int bg, int line, const WinMask* wm, BgPixel* px) const {
     uint16_t dc = io16(0x00);
-    if (!((dc >> (8 + bg)) & 1u)) return;     // BG disabled
-    uint16_t cnt = io16(8u + 2u * (uint32_t)bg);   // BGCNT
+    if (!((dc >> (8 + bg)) & 1u)) return;           // BG disabled (DISPCNT master)
+    uint16_t cnt = io16(8u + 2u * (uint32_t)bg);    // BGCNT
     int prio      = cnt & 0x3;
-    int charBase  = (cnt >> 2) & 0x3;          // 16K blocks
+    int charBase  = (cnt >> 2) & 0x3;               // 16K blocks
     int c256      = (cnt >> 7) & 1;
-    int screenBase= (cnt >> 8) & 0x1F;         // 2K units
+    int screenBase= (cnt >> 8) & 0x1F;              // 2K units
     int size      = (cnt >> 14) & 0x3;
     uint32_t hofs = io16(0x10u + 4u * (uint32_t)bg) & 0x1FFu;
     uint32_t vofs = io16(0x12u + 4u * (uint32_t)bg) & 0x1FFu;
@@ -187,7 +259,18 @@ void Ppu::renderTextBg(int bg, int line, BgPixel* px) const {
     uint32_t mapBase  = (uint32_t)screenBase * 0x800u;       // VRAM offset
     uint32_t charAddr = (uint32_t)charBase * 0x4000u;        // VRAM offset
 
+    // Step 07: brightness color special effect for this BG (1st-target bits
+    // 0-3; mode 2 = brighten, 3 = darken).  Gated per-pixel by the region's
+    // effect bit below.
+    uint16_t bldcnt = io16(0x50);
+    int      fmode  = (bldcnt >> 6) & 3;
+    bool     isTgt  = ((bldcnt >> bg) & 1) != 0;
+    int      evy    = io16(0x54) & 0x1F; if (evy > 16) evy = 16;
+    bool     doFade = isTgt && (fmode == 2 || fmode == 3);
+
     for (int sx = 0; sx < kScreenW; sx++) {
+        // Step 07: the pixel's window region must allow this BG.
+        if (!((wm[sx].bg >> bg) & 1)) continue;
         int ax = (int)((sx + hofs) % (uint32_t)areaW);
         int ay = (int)((line + vofs) % (uint32_t)areaH);
         // Multi-area maps: SC0 at base, SC1 at +800h, SC2 +1000h, SC3 +1800h.
@@ -211,8 +294,9 @@ void Ppu::renderTextBg(int bg, int line, BgPixel* px) const {
             uint8_t b = vram8(ta + (uint32_t)ly * 4u + (uint32_t)(lx / 2));
             idx = (lx & 1) ? (b >> 4) : (b & 0xF);
         }
-        if (idx == 0) continue;               // transparent
+        if (idx == 0) continue;                     // transparent
         uint16_t col = pal16((c256 ? 0u : (uint32_t)palNo * 32u) + (uint32_t)idx * 2u);
+        if (doFade && wm[sx].effect) col = applyFade(col, fmode, evy);
         // Merge: strictly higher priority wins; equal -> lower BG number
         // (scanned first) wins (GBATEK: BG0 highest ... BG3 lowest).
         if (!px[sx].opaque || prio < px[sx].prio) {
@@ -223,13 +307,24 @@ void Ppu::renderTextBg(int bg, int line, BgPixel* px) const {
     }
 }
 
-void Ppu::renderObjs(int line, int mode, const BgPixel* bgPx, uint32_t* row) const {
+void Ppu::renderObjs(int line, int mode, const WinMask* wm, uint16_t backdrop,
+                     const BgPixel* bgPx, uint32_t* row) const {
     uint16_t dc = io16(0x00);
     // NOTE: the row-composite loop at the end runs ALWAYS (BG/bitmap pixels
     // must reach the framebuffer even with OBJs disabled); only the OBJ scan
     // is gated by DISPCNT bit 12.
     const bool objEnabled = ((dc >> 12) & 1u) != 0;
     const int mapping1D = (dc >> 6) & 1;
+
+    // Step 07: brightness color special effect for OBJ (1st-target bit 4) and
+    // backdrop (bit 5).  Gated per-pixel by the region's effect bit.
+    uint16_t bldcnt  = io16(0x50);
+    int      fmode   = (bldcnt >> 6) & 3;
+    bool     objTgt  = ((bldcnt >> 4) & 1) != 0;
+    bool     bdTgt   = ((bldcnt >> 5) & 1) != 0;
+    int      evy     = io16(0x54) & 0x1F; if (evy > 16) evy = 16;
+    bool     objFade = objTgt && (fmode == 2 || fmode == 3);
+    bool     bdFade  = bdTgt && (fmode == 2 || fmode == 3);
 
     struct ObjPx { bool drawn; uint8_t prio; uint16_t col; };
     ObjPx opx[kScreenW];
@@ -245,11 +340,11 @@ void Ppu::renderObjs(int line, int mode, const BgPixel* bgPx, uint32_t* row) con
         uint16_t a0 = (uint16_t)(o[0] | (o[1] << 8));
         uint16_t a1 = (uint16_t)(o[2] | (o[3] << 8));
         uint16_t a2 = (uint16_t)(o[4] | (o[5] << 8));
-        if (a0 & 0x0200u) continue;           // bit 9: OBJ disabled
-        if (a0 & 0x0100u) continue;           // bit 8: rotation/scaling (Step 07)
+        if (a0 & 0x0200u) continue;                 // bit 9: OBJ disabled
+        if (a0 & 0x0100u) continue;                 // bit 8: rotation/scaling (later Step 07)
         int shape = (a0 >> 14) & 3, sc = (a1 >> 14) & 3;
         int w = kW[shape][sc], h = kH[shape][sc];
-        if (w == 0) continue;                 // shape 3 = prohibited
+        if (w == 0) continue;                       // shape 3 = prohibited
         int y = a0 & 0xFF, x = a1 & 0x1FF;
         if (line < y || line >= y + h) continue;
         int tile = a2 & 0x3FF;
@@ -265,17 +360,19 @@ void Ppu::renderObjs(int line, int mode, const BgPixel* bgPx, uint32_t* row) con
         for (int pxl = 0; pxl < w; pxl++) {
             int sx = x + pxl;
             if (sx < 0 || sx >= kScreenW) continue;
+            // Step 07: the pixel's window region must allow OBJs.
+            if (!wm[sx].obj) continue;
             int tx = pxl / 8, ty = py / 8;
             int tn;
             if (!mapping1D) tn = tile + tx * stepH + ty * 32;
             else            tn = tile + ty * wt * stepH + tx * stepH;
-            if (c256 && !mapping1D) tn &= ~1;  // 2D mapping: low bit ignored
+            if (c256 && !mapping1D) tn &= ~1;       // 2D mapping: low bit ignored
             tn &= 0x3FF;
-            if (mode > 2 && tn < 512) continue; // bitmap modes: tiles 0-511 ignored
+            if (mode > 2 && tn < 512) continue;     // bitmap modes: tiles 0-511 ignored
             uint32_t ta = tileBase + (uint32_t)tn * 32u;
             int lx = pxl % 8, ly = py % 8;
-            if (a1 & 0x1000u) lx = 7 - lx;     // bit 12: horizontal flip
-            if (a1 & 0x2000u) ly = 7 - ly;     // bit 13: vertical flip
+            if (a1 & 0x1000u) lx = 7 - lx;          // bit 12: horizontal flip
+            if (a1 & 0x2000u) ly = 7 - ly;          // bit 13: vertical flip
             int idx;
             if (c256) {
                 idx = vram8(ta + (uint32_t)ly * 8u + (uint32_t)lx);
@@ -283,8 +380,9 @@ void Ppu::renderObjs(int line, int mode, const BgPixel* bgPx, uint32_t* row) con
                 uint8_t b = vram8(ta + (uint32_t)ly * 4u + (uint32_t)(lx / 2));
                 idx = (lx & 1) ? (b >> 4) : (b & 0xF);
             }
-            if (idx == 0) continue;            // transparent
+            if (idx == 0) continue;                 // transparent
             uint16_t col = pal16(pbase + (uint32_t)idx * 2u);
+            if (objFade && wm[sx].effect) col = applyFade(col, fmode, evy);
             // vs BG: OBJ wins ties (GBATEK). vs OBJ: strictly higher priority
             // replaces; equal -> lower OAM index (scanned first) wins.
             if (prio <= bgPx[sx].prio &&
@@ -295,9 +393,13 @@ void Ppu::renderObjs(int line, int mode, const BgPixel* bgPx, uint32_t* row) con
     }
 
     for (int sx = 0; sx < kScreenW; sx++) {
-        if (opx[sx].drawn) row[sx] = opx[sx].col;
-        else if (bgPx[sx].opaque) row[sx] = bgPx[sx].col;
-        // else: backdrop (row pre-filled)
+        if (opx[sx].drawn)          row[sx] = opx[sx].col;
+        else if (bgPx[sx].opaque)   row[sx] = bgPx[sx].col;
+        else {                                       // backdrop (optionally faded)
+            uint16_t c = backdrop;
+            if (bdFade && wm[sx].effect) c = applyFade(c, fmode, evy);
+            row[sx] = c;
+        }
     }
 }
 

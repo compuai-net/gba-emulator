@@ -336,3 +336,34 @@ byte-identical -- dummy/mode3/scroll never touch sound). **Effect:** SpongeBob s
 feed 0 -> 71,971 writes/300f, WAV audible (maxabs 32768). **Title STILL not rendered** --
 the ROM keeps painting its loading backdrop + audio but never transitions; the loader
 state machine (not audio) is the remaining blocker -> full BIOS (Step 13) or deep RE.
+
+### Step 07 — PPU windows + colour special effects (DONE, verified 2026-12-12)
+**Window feature.** WIN0/WIN1 + outside masks implemented in `src/core/ppu.cpp`
+(`computeWinMasks`). Per scanline a `WinMask{bg,obj,effect}` array is built across 240 px:
+outside both windows -> WINOUT mask, inside WIN1 -> WIN1 mask (priority), else inside WIN0 ->
+WIN0 mask. Enable = DISPCNT bit 15 (master) + bits 13/14 (WIN0/WIN1). WIN0H/WIN1H: X1 =
+bits 8-15, X2+1 = bits 0-7; WIN0V/WIN1V: Y1 = bits 8-15, Y2+1 = bits 0-7; active when
+Y1 <= line < Y2 and X1 <= x < X2. The bg mask gates BG0-3 per pixel (`(wm.bg>>bg)&1`),
+obj/effect bits gate OBJ and the brightness effect.
+
+**Colour special effects.** BLDCNT (0x50): bits 0-5 target select (BG0-3, OBJ, WIN,
+BACKDROP), bits 6-7 effect (0 none / 1 brighten / 2 darken). BLDALPHA (0x52): EVA/EVB
+5-bit blend coefficients (mode 3 alpha). BLDY (0x54): EVY (mode 0 fade). `Ppu::applyFade`
+implements the GBATEK brightness formula; applied only where the window mask's effect bit
+is set, so effects can be window-gated. All window/effect regs reset to 0x0000, so the
+change is golden-safe for existing ROMs (windowing off -> allow-all masks).
+
+**Tests.** `tests/ppu_test.cpp` +22 checks (44 -> 66): inside/outside masking, WIN1-over-WIN0
+priority, window-off allow-all, brighten/darken/alpha/evy math, effect window-gating.
+Homebrew ROM `tests/roms/winfx.gba` (`tests/asm/gen_winfx_test.py`): Mode-0 BG0 solid red
+(0x001F) + blue backdrop (0x7C00) + brightened WIN0 rect (X 64..176, Y 48..112) -> white
+rect over blue backdrop. Golden `tests/golden/winfx.{png,trace.log,wav}` recorded.
+
+**Converter R/B-swap fix (`src/cli/main.cpp`).** The CLI PNG converter decoded the GBA
+framebuffer as BGR555 (bits 0-4 = blue). The GBA hardware and `Ppu::applyFade` use RGB555
+(red = 0x001F, green = 0x03E0, blue = 0x7C00 -> red in bits 0-4). Renamed to
+`rgb555_to_rgb888` and remapped bits 0-4 -> RED. This is a pure R<->B channel swap, proven
+pixel-exact on mode3.png (old (247,0,0) -> new (0,0,247), 0 non-swap diffs over 38400 px);
+only `mode3.png` golden changed (dummy/scroll are grayscale/empty fb) and was re-recorded.
+**Lesson:** golden PNGs embed the converter's channel order -- fixing a converter bug requires
+re-recording PNG goldens (trace.log/wav are converter-independent and stay byte-identical).
