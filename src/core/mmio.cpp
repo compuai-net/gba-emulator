@@ -1,5 +1,7 @@
 #include "mmio.hpp"
 #include <cstring>
+#include <cstdio>
+#include <cstdlib>
 
 namespace gba {
 
@@ -83,6 +85,10 @@ bool Mmio::write(uint32_t addr, uint8_t size, uint32_t val) {
 }
 
 void Mmio::raiseIrq(uint16_t mask) {
+    static int dbg = -1;
+    if (dbg < 0) { const char* e = std::getenv("GBA_IRQ_DEBUG"); dbg = (e && *e) ? 1 : 0; }
+    if (dbg) std::fprintf(stderr, "[irq] raiseIrq mask=0x%02x prev202=0x%02x\n",
+                          mask, regs_[0x202]);
     regs_[0x202] |= (uint8_t)(mask & 0xFF);
     regs_[0x203] |= (uint8_t)(mask >> 8);
 }

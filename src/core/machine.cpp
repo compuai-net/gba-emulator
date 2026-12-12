@@ -43,10 +43,15 @@ void Machine::runToCycle(uint64_t target, uint64_t hbEvery) {
             lastHb = cpu.cycles;
             uint32_t pc = cpu.r[15] - 8;   // r[15] == fetch_addr + 8
             bool in_stub = (pc >= 0x3000000u && pc < 0x3000400u);
+            uint16_t ie = bus.read16(0x04000200u, 0, false);
+            uint16_t iff = bus.read16(0x04000202u, 0, false);
+            uint16_t im = bus.read16(0x04000208u, 0, false);
             std::fprintf(stderr,
-                "[hb] cyc=%llu pc=0x%08x stub=%d r0=0x%08x r1=0x%08x sp=0x%08x\n",
+                "[hb] cyc=%llu pc=0x%08x stub=%d r0=0x%08x r1=0x%08x sp=0x%08x "
+                "cpsr=0x%02x ie=0x%02x if=0x%02x im=%d\n",
                 (unsigned long long)cpu.cycles, pc, (int)in_stub,
-                cpu.r[0], cpu.r[1], cpu.r[13]);
+                cpu.r[0], cpu.r[1], cpu.r[13],
+                cpu.cpsr & 0xFFu, ie, iff, im);
         }
         ppu.step(c);
         bus.stepTimers(c);               // Step 06: timers run on the master clock
