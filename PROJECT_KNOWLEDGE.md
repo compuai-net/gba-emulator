@@ -540,3 +540,40 @@ All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
   TM0 via single 32-bit word write).
 - Step 10 fully accepted: waveform goldens (psg), real-game FIFO stream
   (SpongeBob), no-deadlock stress (fifo_stress, pre/post-fix proven).
+
+## Step 11 — Cart saves: SRAM/FRAM, CFI Flash, EEPROM 9853/9854 + .sav (DONE, verified 2026-12-12)
+- **One `CartSave` (`src/core/cart_save.{hpp,cpp}`)** owns all backup media, chosen by
+  `enum CartMedia { None, Sram, Flash, Eeprom4K, Eeprom8K }`. Bus holds it by value
+  (`Bus::cartSave()`), routing happens in ALL six read/write paths.
+- **Address map (GBATEK):**
+  - SRAM/FRAM window `0x0E000000-0x0E00FFFF` (`IS_CART_SRAM`), 8-bit bus, CPU-only.
+  - EEPROM DMA3 window `0x0DFFFF00-0x0DFFFFFF` (`IS_CART_EEP`); 32-bit accesses split into two
+    16-bit halfwords (each halfword = one bitstream bit).
+  - CARTCNT (SRAM write-enable) at **`0x040000F8`**, bit0, default 1. GBATEK defines NO hardware
+    write-protect for GBA cart SRAM — this is an emulator-only convenience register.
+- **Media semantics:**
+  - SRAM: plain byte array; writes gated by CARTCNT bit0; `sniff()` on first 0x0E write -> Sram.
+  - Flash: **CFI NOR** command sequences (NOT AT45DB as the plan claimed). ID `AA@0x5555/55@0x2AAA/
+    90@0x5555`; chip-erase `...80`+`...10`; sector-erase `...80`+`...30`; program `...A0`+data
+    (1->0 only); bank-switch `...B0`+bank@0 (128K). Erase/program applied immediately (no timing
+    model) — a documented, intentional simplification.
+  - EEPROM 9853 (512B, 6-bit row) / 9854 (8KB, 10-bit row): serial bitstream over DMA3. Write
+    frame = `10`+addr+64 data (MSB first)+`0`; read frame = `11`+addr+`0`; device response =
+    4 ignore bits + 64 data bits = 68 bits. One bit per 16-bit window access.
+- **`.sav` file format:** `"GBASAVv1"`(8B magic) | media u8 | size u32 LE | rsvd u32 | payload.
+  `loadFile` restores media+payload; `saveFile` writes it. Load precedence in `gba_run`:
+  existing `.sav` (authoritative) > `--save` force > lazy `sniff()` on first cart write.
+  Auto-save on clean exit iff `dirty()`. Default path `<romPath>.sav` (hence `.gitignore` `*.gba.sav`).
+- **CLI:** `--sav`/`--sav-state <path>`, `--save <media>` (sram/flash/eeprom4k/eeprom8k/none),
+  `--sav-size <N>` (e.g. 128K flash). `Result.saveMedia`/`saveWritten` in the summary line.
+- **Test topology:** `gba_cart_tests` = 96 protocol/unit checks. Three homebrew ROMs
+  (`tests/asm/gen_cart_test.py`) write+verify a pattern and draw a banner. Because the cart ROMs are
+  STATEFUL (save-dependent), they are deliberately EXCLUDED from the golden loop; `run-tests.sh`
+  instead runs a persistence acceptance check per media: fresh run -> writes -> GREEN banner
+  `srgb(0,255,0)`; second run with that `.sav` -> pattern already present -> BLUE `srgb(0,0,255)`.
+- **Pitfall (this step):** a ROM's persist branch reused a register (`r4`) pre-set to the wrong
+  colour and fell through to the draw routine — the emulator was correct (2nd run loaded the `.sav`,
+  read the pattern back, wrote nothing). Always check whether a "failing persistence" test is a ROM
+  colour/logic bug before suspecting the save backend; `dirty=false` + correct read-back proves the
+  backend. Also: default `<rom>.sav` silently creates artefacts next to test ROMs — keep them out of
+  git and out of the golden loop.

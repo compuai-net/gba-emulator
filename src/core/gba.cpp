@@ -58,6 +58,21 @@ int gba_run(const Config& cfg, Result& res) {
     // --- cartridge header (Step 06: title / size / checksum) --------------
     Cartridge cart;
     cart.parse(bus.romPtr(), bus.romSize());
+
+    // --- Step 11: cartridge backup (.sav) ----------------------------------
+    // Media selection order: existing .sav (authoritative) > --save force >
+    // lazy sniff on the first cart write (see cart_save.hpp).
+    const std::string savPath = cfg.savPath.empty() ? (cfg.romPath + ".sav") : cfg.savPath;
+    const bool forceValid = !cfg.saveType.empty() && cfg.saveType != "auto";
+    if (forceValid) bus.cartSave().forceMedia(cartMediaParse(cfg.saveType), cfg.savSize);
+    const bool savLoaded = bus.cartSave().loadFile(savPath);
+    cart.saveType = savLoaded ? cartMediaName(bus.cartSave().media())
+                  : (forceValid ? cfg.saveType : "auto");
+    if (savLoaded)
+        std::fprintf(stderr, "sav: loaded %s (media=%s size=%u)\n",
+                     savPath.c_str(), cartMediaName(bus.cartSave().media()),
+                     bus.cartSave().size());
+
     if (cart.valid) {
         std::fprintf(stderr, "cart: title=\"%s\" code=\"%s\" size=%zu save=%s "
                      "checksum=%s fixed=0x%02X(%s)\n",
@@ -160,6 +175,15 @@ int gba_run(const Config& cfg, Result& res) {
     }
     res.cycles = cpu.cycles;
     res.frames = res.cycles / (uint64_t)Ppu::kFrameCycles;
+
+    // Step 11: auto-save on clean exit when the cart media was written.
+    res.saveMedia = cartMediaName(bus.cartSave().media());
+    if (bus.cartSave().dirty()) {
+        res.saveWritten = bus.cartSave().saveFile(savPath);
+        if (res.saveWritten)
+            std::fprintf(stderr, "sav: wrote %s (media=%s)\n",
+                         savPath.c_str(), res.saveMedia.c_str());
+    }
 
     // Framebuffer: the PPU's 240x160 RGB555 words (Step 06).
     res.fb.assign(ppu.fb(), ppu.fb() + FB_W * FB_H);

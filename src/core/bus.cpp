@@ -44,6 +44,8 @@ static constexpr uint32_t OPEN_BUS = 0x00000000u;
 #define IS_VRAM    (a >= 0x06000000u && a < 0x06018000u)  // 96K (Step 06)
 #define IS_OAM     (a >= 0x07000000u && a < 0x07000400u)
 #define IS_ROM     (a >= 0x08000000u && a < 0x0A000000u)
+#define IS_CART_SRAM (a >= 0x0E000000u && a < 0x0E010000u)  // Step 11: SRAM/Flash window
+#define IS_CART_EEP  (a >= 0x0DFFFF00u && a < 0x0E000000u)  // Step 11: EEPROM DMA3 window
 #define ROM_IDX    ((a - 0x08000000u) % (uint32_t)(romSize() ? romSize() : 1))
 
 uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
@@ -65,6 +67,7 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
         if (a >= 0x04000100u && a < 0x04000110u) v = timers_.onRead(a, 4);
         else if (apu_ && a >= 0x04000060u && a < 0x040000B0u) v = apu_->onRead(a, 4);  // Step 10
         else if (a >= 0x040000B0u && a < 0x040000E0u) v = dma_.onRead(a, 4);  // Step 10c: live DMA regs (busy bit)
+        else if (a == 0x040000F8u) v = cartSave_.cartCnt();                   // Step 11: CARTCNT
         else mmio_.read(a, 4, &v);
     } else if (IS_PALETTE) {
         v = palette_[(a & 0x3FE) >> 1];
@@ -85,6 +88,10 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
             for (int i = 0; i < 4; i++)
                 v |= ((uint32_t)romPtr()[(idx + i) % sz]) << (8 * i);
         }
+    } else if (IS_CART_SRAM) {
+        v = cartSave_.read32(a);                    // Step 11
+    } else if (IS_CART_EEP) {
+        v = (uint32_t)cartSave_.eepromDmaRead() | ((uint32_t)cartSave_.eepromDmaRead() << 16);
     }
     // Open-bus regions: 0. (BIOS 0x00000000 is served by the shim above.)
     // trace==false: instruction-fetch path (CPU) must not flood the MEM trace.
@@ -118,6 +125,8 @@ uint16_t Bus::read16(uint32_t a, uint32_t pc, bool trace) {
             v = (uint16_t)apu_->onRead(a, 2);             // Step 10: sound MMIO
         } else if (a >= 0x040000B0u && a < 0x040000E0u) {
             v = (uint16_t)dma_.onRead(a, 2);              // Step 10c: live DMA regs
+        } else if (a == 0x040000F8u) {
+            v = (uint16_t)cartSave_.cartCnt();            // Step 11: CARTCNT
         } else {
             uint32_t t = 0; mmio_.read(a, 2, &t); v = (uint16_t)t;
         }
@@ -130,6 +139,10 @@ uint16_t Bus::read16(uint32_t a, uint32_t pc, bool trace) {
     } else if (IS_ROM) {
         uint32_t idx = ROM_IDX;
         v = (uint16_t)(romPtr()[idx] | (romPtr()[(idx + 1) % (uint32_t)(romSize() ? romSize() : 1)] << 8));
+    } else if (IS_CART_SRAM) {
+        v = cartSave_.read16(a);                    // Step 11
+    } else if (IS_CART_EEP) {
+        v = cartSave_.eepromDmaRead();
     }
     if (trace) traceMem(a, v, 2, pc, false);
     return v;
@@ -160,6 +173,8 @@ uint8_t Bus::read8(uint32_t a, uint32_t pc, bool trace) {
             v = (uint8_t)apu_->onRead(a, 1);              // Step 10: sound MMIO
         } else if (a >= 0x040000B0u && a < 0x040000E0u) {
             v = (uint8_t)dma_.onRead(a, 1);               // Step 10c: live DMA regs
+        } else if (a == 0x040000F8u) {
+            v = cartSave_.cartCnt();                      // Step 11: CARTCNT
         } else {
             uint32_t t = 0; mmio_.read(a, 1, &t); v = (uint8_t)t;
         }
@@ -171,6 +186,10 @@ uint8_t Bus::read8(uint32_t a, uint32_t pc, bool trace) {
         v = oam_[a & 0x3FF];
     } else if (IS_ROM) {
         v = romPtr()[ROM_IDX];
+    } else if (IS_CART_SRAM) {
+        v = cartSave_.read8(a);                     // Step 11
+    } else if (IS_CART_EEP) {
+        v = cartSave_.eepromDmaRead();
     }
     if (trace) traceMem(a, v, 1, pc, false);
     return v;
@@ -191,6 +210,7 @@ void Bus::write32(uint32_t a, uint32_t v, uint32_t pc) {
     } else if (IS_IO) {
         if (a >= 0x04000100u && a < 0x04000110u) timers_.onWrite(a, v, 4);  // Step 06
         else if (apu_ && a >= 0x04000060u && a < 0x040000B0u) apu_->onWrite(a, v, 4);  // Step 10
+        else if (a == 0x040000F8u) cartSave_.setCartCnt((uint8_t)v);  // Step 11: CARTCNT
         else mmio_.write(a, 4, v);
         if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT bit0=0
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 4);
@@ -200,8 +220,15 @@ void Bus::write32(uint32_t a, uint32_t v, uint32_t pc) {
         memcpy(vram_ + (a - 0x06000000u), &v, 4);
     } else if (IS_OAM) {
         memcpy(oam_ + (a & 0x3FF), &v, 4);
+    } else if (IS_CART_SRAM) {
+        cartSave_.sniff(a);                           // Step 11: media sniff (writes only)
+        cartSave_.write32(a, v);
+    } else if (IS_CART_EEP) {
+        cartSave_.sniff(a);
+        cartSave_.eepromDmaWrite((uint16_t)(v & 0xFFFFu));
+        cartSave_.eepromDmaWrite((uint16_t)(v >> 16));
     }
-    // ROM writes: ignored (no flash logic yet, Step 11).
+    // ROM writes: ignored.
     traceMem(a, v, 4, pc, true);
 }
 
@@ -224,6 +251,7 @@ void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
         else if (ppu_ && a == 0x04000006u) { /* RO */ }
         else if (a >= 0x04000100u && a < 0x04000110u) timers_.onWrite(a, v, 2);  // Step 06
         else if (apu_ && a >= 0x04000060u && a < 0x040000B0u) apu_->onWrite(a, v, 2);  // Step 10
+        else if (a == 0x040000F8u) cartSave_.setCartCnt((uint8_t)v);  // Step 11: CARTCNT
         else mmio_.write(a, 2, v);
         if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT bit0=0
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 2);
@@ -233,6 +261,12 @@ void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
         memcpy(vram_ + (a - 0x06000000u), &v, 2);
     } else if (IS_OAM) {
         memcpy(oam_ + (a & 0x3FF), &v, 2);
+    } else if (IS_CART_SRAM) {
+        cartSave_.sniff(a);                           // Step 11
+        cartSave_.write16(a, v);
+    } else if (IS_CART_EEP) {
+        cartSave_.sniff(a);
+        cartSave_.eepromDmaWrite(v);
     }
     traceMem(a, v, 2, pc, true);
 }
@@ -250,6 +284,7 @@ void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
     } else if (IS_IO) {
         if (a >= 0x04000100u && a < 0x04000110u) timers_.onWrite(a, v, 1);  // Step 06
         else if (apu_ && a >= 0x04000060u && a < 0x040000B0u) apu_->onWrite(a, v, 1);  // Step 10
+        else if (a == 0x040000F8u) cartSave_.setCartCnt(v);  // Step 11: CARTCNT
         else mmio_.write(a, 1, v);
         if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT=0 -> halt
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 1);
@@ -261,6 +296,12 @@ void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
         vram_[a - 0x06000000u] = v;
     } else if (IS_OAM) {
         oam_[a & 0x3FF] = v;
+    } else if (IS_CART_SRAM) {
+        cartSave_.sniff(a);                           // Step 11
+        cartSave_.write8(a, v);
+    } else if (IS_CART_EEP) {
+        cartSave_.sniff(a);
+        cartSave_.eepromDmaWrite(v);
     }
     traceMem(a, v, 1, pc, true);
 }

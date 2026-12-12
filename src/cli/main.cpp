@@ -22,7 +22,12 @@ static void usage() {
         "      --dump-ewram      scripted EWRAM self-test through the Bus\n"
         "      --trace <path>    write access/instruction trace log\n"
         "      --png <path>      write framebuffer as 240x160 PNG\n"
-        "      --wav <path>      write audio ring as 48 kHz mono 16-bit WAV\n");
+        "      --wav <path>      write audio ring as 48 kHz mono 16-bit WAV\n"
+        "      --sav <path>      cartridge save file (default <rom>.sav)   [Step 11]\n"
+        "      --sav-state <p>   alias of --sav\n"
+        "      --save <media>    force save media: sram/flash/eeprom4k/"
+        "eeprom8k/none (default auto)\n"
+        "      --sav-size <N>    force backing-store size in bytes (e.g. 128K flash)\n");
 }
 
 // RGB555 (GBA framebuffer/palette word) -> RGB888 triple.
@@ -78,6 +83,9 @@ int main(int argc, char** argv) {
         else if (a == "--trace")      { cfg.tracePath = need("--trace"); }
         else if (a == "--png")        { cfg.pngPath = need("--png"); }
         else if (a == "--wav")        { cfg.wavPath = need("--wav"); }
+        else if (a == "--sav" || a == "--sav-state") { cfg.savPath = need(a.c_str()); }
+        else if (a == "--save")       { cfg.saveType = need("--save"); }
+        else if (a == "--sav-size")   { cfg.savSize = (uint32_t)std::stoul(need("--sav-size")); }
         else { std::fprintf(stderr, "error: unknown option '%s'\n", a.c_str()); usage(); return 2; }
     }
     if (!haveRom) { std::fprintf(stderr, "error: --rom is required\n"); usage(); return 2; }
@@ -104,6 +112,9 @@ int main(int argc, char** argv) {
     if (!cfg.tracePath.empty()) std::printf(", trace=%s", cfg.tracePath.c_str());
     if (!cfg.pngPath.empty())   std::printf(", png=%s (240x160 fb)", cfg.pngPath.c_str());
     if (!cfg.wavPath.empty())   std::printf(", wav=%s (%zu samples)", cfg.wavPath.c_str(), res.audio.size());
+    if (!res.saveMedia.empty() && res.saveMedia != "none")
+        std::printf(", save=%s%s", res.saveMedia.c_str(),
+                    res.saveWritten ? " (written)" : "");
     std::printf("\n");
     return 0;
 }

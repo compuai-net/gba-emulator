@@ -15,6 +15,10 @@ struct Config {
     std::string pngPath;           // empty = no PNG output (Step 02)
     std::string wavPath;           // empty = no WAV output (Step 02)
     bool dumpEwram = false;        // scripted EWRAM self-test via the Bus
+    // Step 11: cartridge backup (.sav).  savPath empty -> <romPath>.sav.
+    std::string savPath;
+    std::string saveType;          // ""/"auto" = sniff; sram/flash/eeprom4k/eeprom8k/none force
+    uint32_t savSize = 0;          // force backing size (e.g. 128K flash); 0 = media default
 };
 
 struct Result {
@@ -23,6 +27,8 @@ struct Result {
     uint32_t fbDirty = 0;                  // framebuffer word-diff counter
     std::vector<uint32_t> fb;              // 240*160 BGR555 framebuffer (Step 02 placeholder until PPU, Step 06)
     std::vector<int16_t> audio;            // drained audio ring (silence until APU, Step 10)
+    std::string saveMedia;                 // Step 11: media name after the run
+    bool saveWritten = false;              // Step 11: a .sav was flushed at clean exit
 };
 
 int gba_run(const Config& cfg, Result& res);   // returns 0 on success

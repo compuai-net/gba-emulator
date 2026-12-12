@@ -20,6 +20,7 @@ add_library(gba_core STATIC
   src/core/dma.cpp
   src/core/timers.cpp
   src/core/apu.cpp
+  src/core/cart_save.cpp
 )
 target_include_directories(gba_core PUBLIC include src)
 
@@ -61,3 +62,7 @@ target_link_libraries(gba_dma_tests PRIVATE gba_core)
 # --- Step 10 unit tests: APU sound FIFO + direct-sound playback --------------
 add_executable(gba_apu_tests tests/apu_test.cpp)
 target_link_libraries(gba_apu_tests PRIVATE gba_core)
+
+# --- Step 11 unit tests: cartridge backup media (SRAM/Flash/EEPROM + .sav) ---
+add_executable(gba_cart_tests tests/cart_save_test.cpp)
+target_link_libraries(gba_cart_tests PRIVATE gba_core)

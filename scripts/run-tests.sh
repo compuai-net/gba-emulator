@@ -81,9 +81,36 @@ if [ -x "$APUT" ]; then
 else
   echo "run-tests: warning: build/gba_apu_tests missing (build first)"; fail=1
 fi
+# Step 11: Cart saves (SRAM/Flash/EEPROM). Verified by unit tests plus a
+# persistence acceptance check: a fresh run must WRITE the save (GREEN banner),
+# a second run loading that .sav must find it already present (BLUE banner).
+# These ROMs are stateful, so they are intentionally excluded from the golden
+# loop below and exercised here instead.
+CARTT="$ROOT/build/gba_cart_tests"
+if [ -x "$CARTT" ]; then
+  echo "== gba_cart_tests (cart saves unit) =="
+  if ! "$CARTT"; then echo "run-tests: gba_cart_tests FAILED"; fail=1; fi
+  for m in sram flash eeprom; do
+    rom="$ROOT/tests/roms/cart_$m.gba"
+    if [ ! -f "$rom" ]; then echo "   cart_$m: missing ROM"; fail=1; continue; fi
+    sav="$TMP/cart_$m.sav"
+    "$CLI" --rom "$rom" --frames "$FRAMES" --sav "$sav" --png "$TMP/cart_$m.fresh.png" >/dev/null 2>&1
+    "$CLI" --rom "$rom" --frames "$FRAMES" --sav "$sav" --png "$TMP/cart_$m.reload.png" >/dev/null 2>&1
+    fg="$(convert "$TMP/cart_$m.fresh.png"  -format '%[pixel:p{120,20}]' info: 2>/dev/null)"
+    rg="$(convert "$TMP/cart_$m.reload.png" -format '%[pixel:p{120,20}]' info: 2>/dev/null)"
+    if [ "$fg" = "srgb(0,255,0)" ] && [ "$rg" = "srgb(0,0,255)" ]; then
+      echo "   cart_$m: fresh=WRITE(GREEN) reload=PERSIST(BLUE) OK"
+    else
+      echo "   cart_$m: PERSISTENCE FAIL fresh=$fg reload=$rg"; fail=1
+    fi
+  done
+else
+  echo "run-tests: warning: build/gba_cart_tests missing (build first)"; fail=1
+fi
 shopt -s nullglob
 for rom in "$ROOT"/tests/roms/*.gba; do
   name="$(basename "$rom" .gba)"
+  case "$name" in cart_*) continue;; esac  # stateful; see cart-save section above
   echo "== $name =="
   if "$CLI" --rom "$rom" --frames "$FRAMES" --dump-ewram \
        --trace "$TMP/$name.trace.log" --png "$TMP/$name.png" --wav "$TMP/$name.wav"; then

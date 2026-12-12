@@ -6,6 +6,7 @@
 #include "mmio.hpp"
 #include "dma.hpp"
 #include "timers.hpp"
+#include "cart_save.hpp"
 
 namespace gba {
 
@@ -52,6 +53,8 @@ public:
     // (takes precedence over the generic registry, whose sound entries are at
     // wrong addresses).  Null -> sound writes fall through to the registry.
     void attachApu(Apu* a) { apu_ = a; }
+    // Step 11: cartridge backup media (SRAM/Flash/EEPROM + .sav persistence).
+    CartSave& cartSave() { return cartSave_; }
     // Step 06: DMA engine (pulled forward from Step 09 -- see dma.hpp).
     Dma& dma() { return dma_; }
     // Step 06: timer block (pulled forward from Step 08 -- see timers.hpp).
@@ -75,6 +78,7 @@ private:
     MemTraceFn traceFn_;
     Ppu* ppu_ = nullptr;                    // Step 06 (optional)
     Apu* apu_ = nullptr;                       // Step 10 (optional)
+    CartSave cartSave_;                        // Step 11: SRAM/Flash/EEPROM + .sav
     bool haltReq_ = false;                  // Step 06: HALTCNT write latch
     Dma dma_;                               // Step 06 (owns Bus* backref)
     Timers timers_;                         // Step 06 (owns Bus* backref)

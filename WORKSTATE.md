@@ -460,4 +460,43 @@ the loading state machine, the known Step 10b/13 blocker).
   (2) real-game FIFO stream analysed (SpongeBob: structured 95.1% non-zero WAV;
   title-music recognisability still gated by the loading-state blocker, Step 13),
   (3) no FIFO deadlock in repeated-DMA music loops (fifo_stress, proven both ways).
-- **Next:** Step 11 (cart saves: SRAM/Flash/EEPROM). SpongeBob title still blocked.
+- **Next:** Step 11 (cart saves) — done below. SpongeBob title still blocked.
+
+## Step 11 — Cart saves: SRAM/FRAM, CFI Flash, EEPROM 9853/9854 + .sav (DONE, verified 2026-12-12)
+- **New `src/core/cart_save.{hpp,cpp}`** — one `CartSave` object backs all media, selected by
+  `CartMedia { None, Sram, Flash, Eeprom4K, Eeprom8K }`:
+  - **SRAM/FRAM:** `0x0E000000-0x0E00FFFF`, 8-bit bus, CPU-only (no DMA). GBATEK has **no hardware
+    write-protect**, so the protect is an emulator-only CARTCNT register at **`0x040000F8`**
+    (bit0 = SRAM write-enable, default 1 = enabled). Backing 0x0E-window writes sniff the media.
+  - **Flash:** **CFI-style NOR** (AA@0x5555 / 55@0x2AAA / 90@0x5555 ID read -> [0]=mfr,[1]=device,
+    F0 exits; chip-erase AA/55/80 + AA/55/10; sector-erase AA/55/80 + AA/55/30; byte-program
+    AA/55/A0 + data, NOR 1->0 only; bank-switch AA/55/B0 + bank@0 for 128K). Erase/program are
+    immediate (documented deviation: no erase/program timing simulation). 64K/128K.
+  - **EEPROM 9853 (4Kbit/512B, 6-bit row) / 9854 (64Kbit/8KB, 10-bit row):** bitstream over
+    **DMA3 to `0x0DFFFF00-0x0DFFFFFF`** — NOT the serial/cable port and NOT a SPIM block. Write =
+    "10"+addr+64 data bits (MSB first)+"0"; read = "11"+addr+"0"; response = 4 ignore + 64 data
+    bits (68 total), fed one bit per 16-bit DMA window access.
+- **Bus routing (all six read/write paths):** `IS_CART_SRAM` (0x0E000000-0x0E00FFFF) and
+  `IS_CART_EEP` (0x0DFFFF00-0x0DFFFFFF) + CARTCNT `0x040000F8`; writes also call `sniff()` for
+  lazy media detection. EEPROM 32-bit window reads/writes split into two 16-bit halfwords.
+- **`.sav` persistence:** format `"GBASAVv1"`(8B) | media u8 | size u32 LE | rsvd u32 | payload.
+  Load order: existing `.sav` (authoritative) > `--save` force > lazy sniff. Auto-save on clean
+  exit iff `dirty()`. CLI: `--sav`/`--sav-state`, `--save <media>`, `--sav-size <N>`; default path
+  `<rom>.sav`. `Result.saveMedia`/`saveWritten` surfaced in the CLI summary.
+- **Plan corrections (GBATEK over plan):** plan said AT45DB flash -> implemented **CFI NOR**; plan
+  said EEPROM via SPIM/serial -> implemented **DMA3 bitstream**.
+- **Tests:** `gba_cart_tests` (tests/cart_save_test.cpp) **96/96** — SRAM/Flash/EEPROM protocols,
+  CFI command sequences, .sav round-trip. Three homebrew ROMs (`tests/asm/gen_cart_test.py`,
+  keystone ARM): `cart_sram/flash/eeprom.gba` write a pattern, re-read, and draw a banner.
+  `run-tests.sh` gained a **cart-save section**: unit tests + a persistence acceptance check
+  (fresh run must WRITE -> GREEN banner; a second run loading that `.sav` must find it -> BLUE)
+  for all three media. The stateful cart ROMs are excluded from the golden loop; `*.gba.sav`
+  added to `.gitignore` (default `<rom>.sav` had littered `tests/roms/`).
+- **Bug found & fixed (ROM, not emulator):** EEPROM persist branch drew GREEN — `r4` was set to the
+  green code before the compare loop and the match branch fell through to `.Ldraw` still green.
+  Fixed in the generator (`mov r4,#0x7C00` on the persist branch). Emulator was proven correct:
+  the 2nd run loaded the `.sav`, read the pattern back exactly, and wrote nothing (`dirty=false`).
+- **Verification:** suite exit 0 — unit 89+88+45+15155+**96** checks 0 failures; persistence
+  green->blue for sram/flash/eeprom; all pre-existing goldens byte-identical (no behaviour change).
+- **Step 11 acceptance: COMPLETE** — SRAM, Flash and EEPROM saves all persist across runs.
+- **Next:** Step 12. SpongeBob title still blocked (loading-state, Step 13).
