@@ -5,7 +5,7 @@
 // or endianness portability concerns):
 //
 //   magic[8]   "GBASTATE"
-//   u32         version          (kVersion == 1)
+//   u32         version          (kVersion == 2)
 //   per module: u32 payloadLen | payload bytes   (CPU, BUS, PPU, APU)
 //
 // The length-prefixed sections let a future version add/skip modules without
@@ -95,7 +95,7 @@ public:
 
 namespace savestate {
 
-constexpr uint32_t kVersion = 1;
+constexpr uint32_t kVersion = 2;   // v2: Cpu spBank[] (Step 14b SP banking)
 
 // Serialize the full machine state into a versioned blob.
 void save(Bus& bus, Cpu& cpu, Ppu& ppu, Apu& apu, Writer& w);

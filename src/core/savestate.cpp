@@ -24,6 +24,7 @@ void Cpu::saveState(Writer& w) const {
     w.u64(cycles);
     for (int i = 0; i < 6; i++) w.u32(spsrBank[i]);
     for (int i = 0; i < 6; i++) w.u32(r14Bank[i]);
+    for (int i = 0; i < 6; i++) w.u32(spBank[i]);   // Step 14b: per-mode SP bank
     w.u8((ime ? 1 : 0) | (eiPending ? 2 : 0) | (halted ? 4 : 0));
     w.u32(vectorBase);
 }
@@ -34,6 +35,7 @@ bool Cpu::loadState(Reader& rd) {
     cycles = rd.u64();
     for (int i = 0; i < 6; i++) spsrBank[i] = rd.u32();
     for (int i = 0; i < 6; i++) r14Bank[i] = rd.u32();
+    for (int i = 0; i < 6; i++) spBank[i] = rd.u32();   // Step 14b
     uint8_t f = rd.u8();
     ime = (f & 1) != 0; eiPending = (f & 2) != 0; halted = (f & 4) != 0;
     vectorBase = rd.u32();

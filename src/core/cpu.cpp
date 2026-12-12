@@ -83,6 +83,10 @@ bool Cpu::condHolds(uint32_t cond) const {
 void Cpu::reset(uint32_t romBase) {
     for (int i = 0; i < 16; i++) r[i] = 0;
     for (int i = 0; i < 6; i++) r14Bank[i] = 0;   // fresh LR banks
+    // Step 14b: seed every SP bank with the hardware reset value (GBATEK:
+    // SP_irq = 0x03007FE0 at reset). Modes the game never initializes (SVC
+    // for SWI, ...) still get a valid IWRAM stack for the shim's push.
+    for (int i = 0; i < 6; i++) spBank[i] = 0x03007FE0u;
     // Boot mode: the GBA BIOS hands the game a non-SVC mode so a retail
     // `bl wrapper; swi; mov pc,lr` BIOS call does not clobber its own link
     // register (an SVC-mode SWI would overwrite LR_svc the bl just set). The
@@ -189,16 +193,20 @@ bool Cpu::pollIrq(Bus& bus) {
     return true;
 }
 
-// Swap the active processor mode, banking the outgoing mode's r14 and loading
-// the incoming mode's r14 (Step 06 fix). r13 (SP) is deliberately NOT banked:
-// enterException never writes it, so a single SP is correct for this BIOS-less
-// design. No-op when the mode is unchanged.
+// Swap the active processor mode, banking the outgoing mode's r13/r14 and
+// loading the incoming mode's r13/r14 (Step 06 fix: r14; Step 14b fix: r13).
+// On real ARM every privileged mode owns its own SP -- without banking, the
+// game's IRQ handler pushes onto the interrupted mode's stack and corrupts
+// frames below SP (SpongeBob tile-copy corruption). No-op when unchanged.
 void Cpu::switchMode(int newMode) {
     int old = mode();
     if (old == newMode) return;
-    r14Bank[bankIdx(old)] = r[14];                 // save outgoing LR
+    int ob = bankIdx(old), nb = bankIdx(newMode);
+    spBank[ob] = r[13];                            // save outgoing SP
+    r14Bank[ob] = r[14];                           // save outgoing LR
     cpsr = (cpsr & ~0x1Fu) | (uint32_t)newMode;    // switch mode bits
-    r[14] = r14Bank[bankIdx(newMode)];             // load incoming LR
+    r[13] = spBank[nb];                            // load incoming SP
+    r[14] = r14Bank[nb];                           // load incoming LR
 }
 
 void Cpu::enterException(uint32_t vector, int newMode, bool setI, bool setF,
@@ -219,9 +227,10 @@ void Cpu::restoreCpsrOnReturn() {
     uint32_t v = spsrBank[bankIdx(mode())];
     int target = v & 0x1F;
     int cur = mode();
-    if (cur != target) {                            // bank exception LR back (Step 06 fix)
-        r14Bank[bankIdx(cur)] = r[14];              // save exception-mode LR
-        r[14] = r14Bank[bankIdx(target)];           // restore target-mode LR
+    if (cur != target) {                            // bank exception SP+LR back
+        int cb = bankIdx(cur), tb = bankIdx(target);
+        spBank[cb] = r[13];  r14Bank[cb] = r[14];   // save exception-mode SP+LR
+        r[13] = spBank[tb];  r[14] = r14Bank[tb];   // restore target-mode SP+LR
     }
     cpsr = v;
     thumb = (v >> 24) & 1;                           // re-sync T state
@@ -604,7 +613,19 @@ uint32_t Cpu::stepArm() {
                     uint32_t& sp = spsrBank[bankIdx(mode())];
                     sp = (sp & ~mask) | src;
                 } else {
-                    cpsr = (cpsr & ~mask) | src;
+                    uint32_t next = (cpsr & ~mask) | src;
+                    int newMode = next & 0x1F;
+                    if (newMode != mode()) {
+                        // MSR wrote mode bits (e.g. the handler's
+                        // `msr cpsr_fc, #0x1f`): swap SP+LR banks exactly
+                        // like switchMode() -- Step 14b fix.
+                        int ob = bankIdx(mode()), nb = bankIdx(newMode);
+                        spBank[ob] = r[13]; r14Bank[ob] = r[14];
+                        cpsr = next;
+                        r[13] = spBank[nb]; r[14] = r14Bank[nb];
+                    } else {
+                        cpsr = next;
+                    }
                 }
                 cost = 1;
             } else {

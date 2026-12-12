@@ -42,13 +42,18 @@ struct Cpu {
     static int bankIdx(int m);
     uint32_t spsrBank[6] = {};   // SPSR per banked mode (saved CPSR on entry)
     // Step 06 fix: per-mode LR bank (r14). On real ARM every privileged mode
-    // has its own r13/r14; an exception overwrites the target mode's r14. With a
-    // single r14 a cross-mode exception clobbers the caller's link. We
-    // bank r14 (link register) only -- r13 (SP) is never written by
-    // enterException, so it stays a single register (matching this BIOS-less
-    // design; per-mode stacks are Step 13 real-BIOS scope). USR/System share
-    // slot 0. switchMode() swaps r14 in/out on every mode change.
+    // has its own r13/r14; an exception overwrites the target mode's r14.
+    // Step 14b fix: r13 (SP) is banked too. The old "BIOS-less single SP"
+    // design let the game's IWRAM IRQ handler push onto the interrupted
+    // mode's stack: SpongeBob's tile-copy frame at [0x3007f5c..0x3007f78]
+    // was overwritten by the shim+handler pushes, and the game's conditional
+    // `ldmdbge sp,{r4..pc}` popped the IRQ's saved regs (r4=SPSR!, pc=shim
+    // LR) -> open-bus jump at ~30M cycles, no title screen. Reset seeds every
+    // bank with the hardware reset value 0x03007FE0 (GBATEK SP_irq), so a mode
+    // the game never initializes still has a valid IWRAM stack. USR/System
+    // share slot 0. switchMode()/MSR/restoreCpsrOnReturn() swap r13+r14.
     uint32_t r14Bank[6] = {};
+    uint32_t spBank[6] = {};
     void switchMode(int newMode);
 
     // --- Step 05: interrupt master enable + EI delay (gboy lesson) --------
