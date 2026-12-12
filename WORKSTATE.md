@@ -682,3 +682,26 @@ Heartbeat-Extension cpsr/ie/if/im (machine.cpp).
 **Suite:** RC=0 — 89/88/45/15155/96/11/38 Checks, alle Goldens inkl.
 neuer mode4.* byte-identisch. Commits: cpu-SP-banking, ppu-mode4-stride
 (+ROM/Goldens/Generator), diag.
+
+## Step-15-Folgeschritt (vom User festgehalten): SpongeBob Lade->Titel-UEbergang
+Stand 2026-12-12: ROM bootet und laeuft stabil 600 Frames (168.5M Zyklen),
+rendert Ladebildschirm (lila Hintergrund + progressive Bitmap-Art +
+Textzeile; Screenshot /workspace/spongebob_600.png publiziert). Titel-
+Menue nach 10 s Spielzeit noch nicht erreicht.
+
+Naechster Schritt (Step 15): Debuggen, warum das Spiel im Ladezustand
+haengen bleibt bzw. der Uebergang zum Titel fehlt. Ansatz:
+1. Laengere Laeufe (600->6000+ Frames) mit Heartbeat/CORRUPT_WATCH
+   (env-gated, schon vorhanden) — Fortschritt ueber VRAM-Diffs messen.
+2. VRAM-Dump (GBA_DUMP_MEM) der Ziel-Framebuffer-Seite dekodieren
+   (Mode-4: 8bpp, Palette, 240B/Linie, Frame-Switch DISPCNT bit4) und
+   gegen CLI-PNG validieren.
+3. BIOS-Interaktionen pruefen (SWI-Liste/ROM-Header 0xA0, Checksumme
+   BAD aber fixed=0x96 ok), Timer-IRQ-Timings, Display-Halten-Handling.
+4. Kein Repo-Verdienst: SpongeBob-Test-ROM bleibt AUCH weiterhin
+   ausschliesslich in /workspace/gba-testrom/ (User-Regel).
+
+Prozess-Cleanup (gleicher Stand): keine LIVE-Prozesse mehr — alle
+frueheren QEMU/gba_cli/postgres-Instanzen sind Zombie-Eintraege
+(STAT=Z, PPID=1, 0 CPU/RAM), wie in Lesson dokumentiert nicht direkt
+killbar; nur VM-Restart raeumt sie. Kein Handlungsbedarf.
