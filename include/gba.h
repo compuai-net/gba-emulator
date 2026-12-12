@@ -109,5 +109,12 @@ uint64_t gba_cycles(Gba* gba);
 int gba_save_state(Gba* gba, const std::string& path, std::string* err);
 int gba_load_state(Gba* gba, const std::string& path, std::string* err);
 
+// Step 15 (Android port): flush a dirty cartridge backup (.sav) to
+// <romPath>.sav right now; no-op (returns 0) when the media was never
+// written. The one-shot CLI driver flushes on clean exit; interactive
+// front-ends (SDL GUI, Android) call this on pause/exit so game saves
+// survive a killed process. 0 on success (or nothing to do), 1 on error.
+int gba_flush_save(Gba* gba);
+
 
 } // namespace gba

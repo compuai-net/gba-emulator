@@ -72,4 +72,11 @@ int gba_load_state(Gba* gba, const std::string& path, std::string* err) {
     return 0;
 }
 
+int gba_flush_save(Gba* gba) {
+    if (!gba) return 1;
+    auto& cs = gba->m.bus.cartSave();
+    if (!cs.dirty()) return 0;
+    return cs.saveFile(gba->m.savPath) ? 0 : 1;
+}
+
 } // namespace gba

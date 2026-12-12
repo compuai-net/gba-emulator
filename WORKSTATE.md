@@ -736,3 +736,34 @@ echte Buchstabenformen (weiss + schwarze Kontur + Hintergrund-Farbschatten).
 **Naechster Schritt (Step 15, unveraendert):** Lade->Titel-Uebergang von
 SpongeBob debuggen (ROM bootet stabil, Ladebildschirm rendert jetzt korrekt;
 Titelmenue nach 10 s Spielzeit noch nicht erreicht).
+
+## 2026-12-12: Step 16 — Android-Port (aarch64/arm/x86_64), Commit folgt
+
+**Was:** Manual-Pipeline-Android-Port (kein Gradle) unter `android/`:
+JNI-Glue (`gba_jni.cpp`, nur `gba.h`+`jni.h`), Java-Frontend
+(Emulator-Thread @60 fps, AudioTrack 32,768 kHz, EmuView ARGB-Bitmap
+letterboxed, ControlsView-Multitouch mit Remove-bei-Hit-Miss-Contract),
+Manifest net.compuai.gba (minSdk 24 / targetSdk 34), `scripts/build-apk.sh`
+(clang-21 + Termux-NDK-Sysroot/Multilib; aarch64 nutzt den gemergten
+`$AP/sysroot`, arm/x86_64 bauen Sysroots on-the-fly).
+
+**API-Erweiterung (einziger Core-Eingriff):** `gba_flush_save(Gba*)` in
+`include/gba.h`/`gba_api.cpp` — wirft einen dirty Cart-.sav sofort auf
+`<rom>.sav`, No-Op (0) wenn nie geschrieben; wird von onPause/onDestroy
+gerufen. Boundary-Regel unangetastet (Core nur über gba.h).
+
+**Verifikation:**
+- Alle 3 ABIs: BUILD_OK + `apksigner verify`; `libgba.so` im APK **Stored**
+  (unkomprimiert, Pflicht ab API 23); 11/11 JNI-Symbole exportiert und
+  deckungsgleich mit NativeLib.java.
+- Desktop nach API-Zusatz gruen: Unit-Tests 0 Failures (89/88/45/15155/96),
+  run-tests Goldens OK, api_test 38/38 (mit ROM-Args; 7/8 ohne Args ist
+  vorbestehendes Test-Verhalten, per git-stash gegen Altstand bestätigt).
+- `gba_flush_save` direkt getestet: null-Handle -> 1, unbeschriebenes Medium
+  -> 0 (No-Op).
+- **Unverifiziert:** kein Android-Geraet/Emulator in dieser VM — On-Device-
+  Lauf (Boot/Video/Audio/Touch/Save-Flush) NICHT getestet.
+
+**Nächster Schritt:** On-Device-Test (APK auf echten Arm64-Gerät oder
+Android-Emulator extern installieren), danach SpongeBob-Titelmenü-Check
+(Step-15-Altlast) auf dem Gerät.

@@ -9,3 +9,8 @@ build-rel/
 build-gui/
 build-release/
 build-win/
+
+android/build/
+*.p12
+android/*.apk
+android/*.apk.idsig

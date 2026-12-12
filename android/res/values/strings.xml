@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">GBA Emulator</string>
+    <string name="pick_rom">Wähle ein GBA-Rom</string>
+    <string name="btn_rom">ROM</string>
+    <string name="btn_save_state">ST+</string>
+    <string name="btn_load_state">ST-</string>
+    <string name="no_rom">Kein Rom geladen</string>
+    <string name="load_failed">Rom konnte nicht geladen werden</string>
+    <string name="copy_failed">Kopieren fehlgeschlagen</string>
+    <string name="no_file_picker">Kein Dateiwähler verfügbar</string>
+    <string name="state_saved">Spielstand gespeichert</string>
+    <string name="state_loaded">Spielstand geladen</string>
+    <string name="state_failed">Spielstand fehlgeschlagen</string>
+</resources>
