@@ -636,3 +636,49 @@ comparison; a real X11/Wayland session would additionally need an SDL2 build
 with those drivers (libX11-dev unavailable here — unverified).
 
 **Plan status: Steps 01–14 COMPLETE.** Project done (v1 scope).
+
+---
+
+## Session 2026-12-12 (fortg.): SpongeBob-Bugs gefunden & behoben
+
+**Bug A — Mode-4-Line-Stride (PPU):** `renderLine()` las Mode 4 mit
+`line * 160` (Mode-5-Breite) statt GBATEKs `line * 240` (240x160, 8bpp).
+Fix in `src/core/ppu.cpp`; `tests/ppu_test.cpp`-Stride mitgezogen (10*240+5).
+Regressionsanker: neues ROM `tests/roms/mode4.gba` (Generator
+`tests/asm/gen_mode4_test.py`) + Goldens `tests/golden/mode4.*` — rote
+Fläche, grüner Streifen x=60..99, blauer x=200..219; falscher Stride
+schert die Streifen diagonale. Golden verifiziert: Streifen vertikal
+(y=10/80/150 identisch srgb(0,255,8) / srgb(0,0,247)).
+
+**Bug B — SP nicht gebankt (CPU, ~30M-Corruption SpongeBob):** Das
+BIOS-loese "single SP"-Design liess den IWRAM-IRQ-Handler (shim+handler
+pushes) auf den Stack des unterbrochenen Mode schreiben; SpongeBobs
+tile-copy-Frame [0x3007f5c..0x3007f78] wurde ueberschrieben, das
+konditionelle `ldmdbge sp,{r4..pc}` popped IRQ-eigene Register
+(r4=SPSR, pc=shim-LR) -> Open-Bus-Sprung bei ~30M Zyklen, kein Titel.
+Fix: `spBank[6]` (Reset-Seed 0x03007FE0 gem. GBATEK), switchMode/MSR/
+restoreCpsrOnReturn tauschen r13+r14; Savestate persistiert spBank.
+
+**SpongeBob jetzt:** bootet, laeuft stabil 600 Frames (168,5M Zyklen),
+progressive Bitmap-Art (weisse Kurven) + zweizeilige Blocktext-Zeile
+ab ~450 Frames; der ~30M-Open-Bus-Tod ist weg. Titel-Art weiterhin
+teilweise falsch (blockige Glyphen) — offener Punkt (tieferes
+PPU/Tile-Thema fuer Commercial-ROM, kein Stride-Fehler mehr; Mode-5-
+Stride 320 B/Linie geprueft: korrekt).
+
+**Timer2-IRQ-Nesting-Analyse (Trace-Evidenz):** Handler-Zyklus ~117
+Instr., IE&IF=0x4 (Timer2), ack per-byte write-1-to-clear ok, `mrs
+spsr`=0x80000050 (USR+N) ok, LR-Banking beim MSR-Switch laedt Spiel-LR
+0x3003934 ok. Nests landen im Copy-Loop (SP_sys=0x3007f74) -> Frames
+stapeln sauber unterhalb; kein Clobber in 120.9M-122.3M. Transiente
+Korruption ~122.9M (EWRAM-Daten-Exec 0x02026558, SP=0x150) tötet den
+Run nicht mehr.
+
+**Diagnose-Werkzeuge (env-gated, golden-safe, "temporaer"):**
+`GBA_CORRUPT_WATCH=<pfad>` (gba.cpp: Ringpuffer 256 Instr. + Markierung
+nicht-executebarer PC), `GBA_IRQ_DEBUG` (mmio.cpp raiseIrq-Trace),
+Heartbeat-Extension cpsr/ie/if/im (machine.cpp).
+
+**Suite:** RC=0 — 89/88/45/15155/96/11/38 Checks, alle Goldens inkl.
+neuer mode4.* byte-identisch. Commits: cpu-SP-banking, ppu-mode4-stride
+(+ROM/Goldens/Generator), diag.

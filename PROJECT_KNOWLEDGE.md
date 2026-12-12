@@ -687,3 +687,14 @@ All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
   carries a `-DSDL2_INCLUDE/-DSDL2_LIB` imported-lib fallback.
 - **Test ROM `keys.gba`:** backdrop-painting key poller (DISPCNT=0 -> whole
   screen = palette[0]); delay-throttled poll keeps the golden trace small.
+
+## 2026-12-12: Mode-4-Stride + SP-Banking (SpongeBob)
+- PPU Mode 4: Line-Stride MUSS 240 Bytes sein (240x160 8bpp); 160 war
+  Mode-5-Breite und scherte echte Games diagonal. Mode 5: 320 B/Linie
+  (160x128 16bpp) — geprueft korrekt.
+- CPU: jeder privilegierte Mode braucht eigene r13 (SP) + r14 (LR);
+  Reset seedet alle SP-Banks mit 0x03007FE0. Sonst ueberschreibt ein
+  IRQ-Handler den Stack des unterbrochenen Mode -> bedingte LDMs
+ .poppen Handler-Register -> Open-Bus.
+- Diagnose-Env-Vars: GBA_CORRUPT_WATCH, GBA_IRQ_DEBUG (off by default).
+- Test-ROM mode4.gba pinnt den Stride (vertikale Farbstreifen).
