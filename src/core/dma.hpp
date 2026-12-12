@@ -59,6 +59,10 @@ public:
     void signalHBlank();
     // Flush queued transfers whose destination range covers `addr`.
     void drain(uint32_t addr);
+    // Sound-FIFO refill: run queued special-timing (sound) transfers.  The
+    // run loop calls this when the APU FIFO drops below the refill threshold
+    // (Step 10: sound DMA uses timing==3, which no VBlank/HBlank signal covers).
+    void triggerSpecial();
     const DmaChannel& channel(int c) const { return ch_[c]; }
 
 private:

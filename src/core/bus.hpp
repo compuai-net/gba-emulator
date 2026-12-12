@@ -10,6 +10,7 @@
 namespace gba {
 
 class Ppu;  // Step 06: PPU hooks into the IO window (DISPSTAT/VCOUNT).
+class Apu;  // Step 10: APU serves the sound MMIO window 0x4000600-0x400063F.
 
 // MMIO/trace callback: (addr, value, size, pc)
 using MemTraceFn = std::function<void(uint32_t addr, uint32_t val, int size, uint32_t pc, bool isWrite)>;
@@ -47,6 +48,10 @@ public:
     // Step 06: attach the PPU so the Bus can serve live DISPSTAT flags and
     // VCOUNT. Null -> the MMIO registry answers those addresses directly.
     void attachPpu(Ppu* p) { ppu_ = p; }
+    // Step 10: attach the APU so the Bus routes the sound MMIO window to it
+    // (takes precedence over the generic registry, whose sound entries are at
+    // wrong addresses).  Null -> sound writes fall through to the registry.
+    void attachApu(Apu* a) { apu_ = a; }
     // Step 06: DMA engine (pulled forward from Step 09 -- see dma.hpp).
     Dma& dma() { return dma_; }
     // Step 06: timer block (pulled forward from Step 08 -- see timers.hpp).
@@ -65,6 +70,7 @@ private:
     std::vector<uint8_t> rom_;
     MemTraceFn traceFn_;
     Ppu* ppu_ = nullptr;                    // Step 06 (optional)
+    Apu* apu_ = nullptr;                       // Step 10 (optional)
     bool haltReq_ = false;                  // Step 06: HALTCNT write latch
     Dma dma_;                               // Step 06 (owns Bus* backref)
     Timers timers_;                         // Step 06 (owns Bus* backref)

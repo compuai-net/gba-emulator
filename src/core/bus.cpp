@@ -1,5 +1,6 @@
 #include "bus.hpp"
 #include "ppu.hpp"   // Step 06: full Ppu for DISPSTAT/VCOUNT hooks
+#include "apu.hpp"    // Step 10: full Apu for the sound MMIO window
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -32,7 +33,11 @@ static constexpr uint32_t OPEN_BUS = 0x00000000u;
 // so the user IRQ handler can be fetched via [03FFFFFC].
 #define IS_IWRAM_MIRROR (a >= 0x03FFFF00u && a < 0x04000000u)
 #define IWRAM_MIRROR_IDX (0x7F00u + (a & 0xFFu))
-#define IS_IO      (a >= 0x04000000u && a < 0x04000400u)
+// Step 10: the IO window is extended to 0x04000640 so the sound register
+// block (0x04000600-0x0400063F) is served here (routed to the APU below)
+// instead of falling through to the open-bus gap.  0x04000400-0x040005FF
+// is unused on hardware; it now drops writes / reads 0 via the registry.
+#define IS_IO      (a >= 0x04000000u && a < 0x04000640u)
 #define IS_PALETTE (a >= 0x05000000u && a < 0x05000400u)
 #define IS_VRAM    (a >= 0x06000000u && a < 0x06018000u)  // 96K (Step 06)
 #define IS_OAM     (a >= 0x07000000u && a < 0x07000400u)
@@ -56,6 +61,7 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
     } else if (IS_IO) {         // IO regs: table-driven MMIO registry (Step 03)
         // Step 06: the timer window is owned by the Timers block (live counters).
         if (a >= 0x04000100u && a < 0x04000110u) v = timers_.onRead(a, 4);
+        else if (apu_ && a >= 0x04000600u && a < 0x04000640u) v = apu_->onRead(a, 4);  // Step 10
         else mmio_.read(a, 4, &v);
     } else if (IS_PALETTE) {
         v = palette_[(a & 0x3FE) >> 1];
@@ -105,6 +111,8 @@ uint16_t Bus::read16(uint32_t a, uint32_t pc, bool trace) {
             v = (uint16_t)ppu_->line();
         } else if (a >= 0x04000100u && a < 0x04000110u) {
             v = (uint16_t)timers_.onRead(a, 2);           // Step 06: live counters
+        } else if (apu_ && a >= 0x04000600u && a < 0x04000640u) {
+            v = (uint16_t)apu_->onRead(a, 2);             // Step 10: sound MMIO
         } else {
             uint32_t t = 0; mmio_.read(a, 2, &t); v = (uint16_t)t;
         }
@@ -143,6 +151,8 @@ uint8_t Bus::read8(uint32_t a, uint32_t pc, bool trace) {
             v = (uint8_t)(ppu_->line() & 0xFF);
         } else if (a >= 0x04000100u && a < 0x04000110u) {
             v = (uint8_t)timers_.onRead(a, 1);            // Step 06: live counters
+        } else if (apu_ && a >= 0x04000600u && a < 0x04000640u) {
+            v = (uint8_t)apu_->onRead(a, 1);              // Step 10: sound MMIO
         } else {
             uint32_t t = 0; mmio_.read(a, 1, &t); v = (uint8_t)t;
         }
@@ -173,6 +183,7 @@ void Bus::write32(uint32_t a, uint32_t v, uint32_t pc) {
             iwram_[(idx + i) & 0x7FFF] = (uint8_t)(v >> (8 * i));
     } else if (IS_IO) {
         if (a >= 0x04000100u && a < 0x04000110u) timers_.onWrite(a, v, 4);  // Step 06
+        else if (apu_ && a >= 0x04000600u && a < 0x04000640u) apu_->onWrite(a, v, 4);  // Step 10
         else mmio_.write(a, 4, v);
         if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT bit0=0
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 4);
@@ -205,6 +216,7 @@ void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
         if (ppu_ && a == 0x04000004u) mmio_.write(a, 2, (uint16_t)(v & 0xFFF8u));
         else if (ppu_ && a == 0x04000006u) { /* RO */ }
         else if (a >= 0x04000100u && a < 0x04000110u) timers_.onWrite(a, v, 2);  // Step 06
+        else if (apu_ && a >= 0x04000600u && a < 0x04000640u) apu_->onWrite(a, v, 2);  // Step 10
         else mmio_.write(a, 2, v);
         if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT bit0=0
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 2);
@@ -230,6 +242,7 @@ void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
         iwram_[IWRAM_MIRROR_IDX & 0x7FFF] = v;
     } else if (IS_IO) {
         if (a >= 0x04000100u && a < 0x04000110u) timers_.onWrite(a, v, 1);  // Step 06
+        else if (apu_ && a >= 0x04000600u && a < 0x04000640u) apu_->onWrite(a, v, 1);  // Step 10
         else mmio_.write(a, 1, v);
         if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT=0 -> halt
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 1);

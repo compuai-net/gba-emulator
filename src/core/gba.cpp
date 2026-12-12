@@ -5,6 +5,7 @@
 #include "cart.hpp"
 #include "trace.hpp"
 #include "audio.hpp"
+#include "apu.hpp"    // Step 10: APU (sound FIFO + direct-sound playback)
 #include <cstdio>
 #include <string>
 
@@ -69,7 +70,7 @@ int gba_run(const Config& cfg, Result& res) {
         if (got != 0xDEADBEEFu || got2 != 0x12345678u) return 2;
     }
 
-    // --- audio ring: silence until the APU (Step 10) ----------------------
+    // --- audio ring: driven by the APU (Step 10) --------------------------
     AudioRing ring;
 
     // --- Step 06: real boot + CPU/PPU execution ---------------------------
@@ -81,6 +82,8 @@ int gba_run(const Config& cfg, Result& res) {
     // same way; the logo at 0x04..0x9F rules out 0x08000008 as an entry).
     Ppu ppu(&bus);
     bus.attachPpu(&ppu);
+    Apu apu(&bus);                       // Step 10: sound MMIO + FIFO/direct-sound
+    bus.attachApu(&apu);
     Cpu cpu;
     cpu.bus = &bus;
     cpu.reset(0x08000000u);              // regs 0, SVC, IRQ/FIQ masked, sp=IWRAM
@@ -114,7 +117,10 @@ int gba_run(const Config& cfg, Result& res) {
         const uint64_t audioTarget = cpu.cycles / 350ull;
         const uint64_t audioCap = ring.capacity();
         while (ring.pending() < (audioTarget < audioCap ? audioTarget : audioCap))
-            ring.push(0);
+            ring.push(apu.sampleTick());   // Step 10: APU drives the ring (0 when master-off)
+        // Step 10: sound-FIFO refill -- run queued special-timing (sound) DMA
+        // channels when the APU FIFO drops below the refill threshold.
+        if (apu.fifoLow()) bus.dma().triggerSpecial();
     }
     res.cycles = cpu.cycles;
     res.frames = res.cycles / (uint64_t)Ppu::kFrameCycles;

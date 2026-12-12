@@ -96,6 +96,12 @@ void Dma::signalHBlank() {
             runChannel(c);
 }
 
+void Dma::triggerSpecial() {
+    for (int c = 0; c < 4; c++)
+        if (ch_[c].queued && ch_[c].enabled() && ch_[c].timing() == 3)
+            runChannel(c);
+}
+
 void Dma::drain(uint32_t addr) {
     for (int c = 0; c < 4; c++) {
         const DmaChannel& d = ch_[c];

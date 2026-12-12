@@ -73,6 +73,14 @@ if [ -x "$DMAT" ]; then
 else
   echo "run-tests: warning: build/gba_dma_tests missing (build first)"; fail=1
 fi
+# Step 10: APU sound FIFO + direct-sound playback self-checking harness.
+APUT="$ROOT/build/gba_apu_tests"
+if [ -x "$APUT" ]; then
+  echo "== gba_apu_tests (APU) =="
+  if ! "$APUT"; then echo "run-tests: gba_apu_tests FAILED"; exit 1; fi
+else
+  echo "run-tests: warning: build/gba_apu_tests missing (build first)"; fail=1
+fi
 shopt -s nullglob
 for rom in "$ROOT"/tests/roms/*.gba; do
   name="$(basename "$rom" .gba)"
