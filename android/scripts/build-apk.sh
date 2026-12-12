@@ -2,7 +2,7 @@
 # ============================================================================
 # GBA-Emulator Android APK -- manual pipeline (no Gradle), Step 15.
 #
-#   ./build-apk.sh [aarch64|arm|x86_64|all]   (default: aarch64)
+#   ./build-apk.sh [aarch64|arm|x86_64|i686|all]   (default: aarch64)
 #
 # Native side: the gba-emulator CORE sources + android/jni/gba_jni.cpp are
 # compiled with the Alpine-edge clang-21 + Termux NDK-sysroot/multilib
@@ -52,6 +52,9 @@ case "$ABI" in
              SYSROOT=$(merge_sysroot $TRIPLE $BUILTINS) ;;
     x86_64)  TRIPLE=x86_64-linux-android;  TARGET=x86_64-linux-android24
              BUILTINS=libclang_rt.builtins-x86_64-android.a; APK_ABI=x86_64
+             SYSROOT=$(merge_sysroot $TRIPLE $BUILTINS) ;;
+    i686)    TRIPLE=i686-linux-android;  TARGET=i686-linux-android24
+             BUILTINS=libclang_rt.builtins-i686-android.a; APK_ABI=x86
              SYSROOT=$(merge_sysroot $TRIPLE $BUILTINS) ;;
     *) echo "unknown ABI: $ABI"; exit 2 ;;
 esac

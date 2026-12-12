@@ -20,6 +20,9 @@ public class Activity extends Context {
     protected void onPause() {}
     protected void onDestroy() {}
     public void runOnUiThread(Runnable action) { action.run(); }
+    private Intent intent = new Intent();
+    public Intent getIntent() { return intent; }
+    public void simSetIntent(Intent i) { intent = i; }
     // test bridges (real Android keeps these protected; SimMain is not a subclass)
     public void simOnCreate(Bundle b) { onCreate(b); }
     public void simOnResume() { onResume(); }

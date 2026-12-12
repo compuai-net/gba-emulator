@@ -194,6 +194,22 @@ public final class SimMain {
         check(tf.get(em) == null, "onDestroy stopped the thread");
         check(ef.get(act) == null, "onDestroy cleared the activity reference");
 
+        // ---- EXTRA_ROM direct launch (am start --es ...ROM_PATH ...) ----
+        final File directRom = new File(dir, "roms/scroll.gba");
+        final EmulatorActivity act2 = new EmulatorActivity();
+        act2.simSetIntent(new Intent()
+                .putExtra(EmulatorActivity.EXTRA_ROM, directRom.getAbsolutePath()));
+        act2.simOnCreate(null);
+        act2.simOnResume();
+        final Emulator em2 = (Emulator) ef.get(act2);
+        check(em2 != null && tf.get(em2) != null,
+                "EXTRA_ROM intent created and started the emulator thread");
+        check(String.valueOf(title.getText()).contains("GBA"),
+                "EXTRA_ROM load set the title again: " + title.getText());
+        act2.simOnPause();
+        check(tf.get(em2) == null, "EXTRA_ROM activity pauses cleanly");
+        act2.simOnDestroy();
+
         System.out.println(fail == 0 ? "SIM: ALL OK" : "SIM: " + fail + " FAILURES");
         System.exit(fail == 0 ? 0 : 1);
     }

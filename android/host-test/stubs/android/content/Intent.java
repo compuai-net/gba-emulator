@@ -13,4 +13,7 @@ public class Intent {
     public static Intent createChooser(Intent target, CharSequence title) { return target; }
     public Intent setData(Uri u) { data = u; return this; }
     public Uri getData() { return data; }
+    private final java.util.HashMap<String, String> extras = new java.util.HashMap<>();
+    public Intent putExtra(String k, String v) { extras.put(k, v); return this; }
+    public String getStringExtra(String k) { return extras.get(k); }
 }

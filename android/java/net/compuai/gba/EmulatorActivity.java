@@ -41,6 +41,14 @@ public final class EmulatorActivity extends Activity {
     private static final String TAG = "gba";
     private static final int REQ_PICK_ROM = 42;
 
+    /** Optional launch extra carrying a plain filesystem path to a .gba
+     *  ROM, e.g.
+     *  am start -n net.compuai.gba/.EmulatorActivity \
+     *      --es net.compuai.gba.extra.ROM_PATH /sdcard/Download/game.gba
+     *  Missing extra or missing file is silently ignored (SAF picker still
+     *  works as before). */
+    public static final String EXTRA_ROM = "net.compuai.gba.extra.ROM_PATH";
+
     private EmuView view;
     private ByteBuffer frameBuf;
     private Emulator emulator;
@@ -55,6 +63,13 @@ public final class EmulatorActivity extends Activity {
         setVolumeControlStream(AudioManager.STREAM_MUSIC);
 
         titleView = findViewById(R.id.title);
+
+        // Optional direct-ROM launch (EXTRA_ROM); ignored if absent/invalid.
+        final Intent launch = getIntent();
+        if (launch != null) {
+            final String p = launch.getStringExtra(EXTRA_ROM);
+            if (p != null && new File(p).isFile()) romPath = p;
+        }
         view = findViewById(R.id.emu_view);
         frameBuf = view.frameBuffer(); // the view owns the shared direct buffer
 
