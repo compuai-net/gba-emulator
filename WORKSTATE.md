@@ -705,3 +705,34 @@ Prozess-Cleanup (gleicher Stand): keine LIVE-Prozesse mehr — alle
 frueheren QEMU/gba_cli/postgres-Instanzen sind Zombie-Eintraege
 (STAT=Z, PPID=1, 0 CPU/RAM), wie in Lesson dokumentiert nicht direkt
 killbar; nur VM-Restart raeumt sie. Kein Handlungsbedarf.
+
+## 2026-12-12: Farbumrechnung + OBJ-Tile-Mapping behoben (Commit d26f77c, gepusht)
+
+**Bug 1 — RGB555-Kanalorder (cli + gui):** Rot = Bits 10-14, Blau = Bits 0-4
+(GBATEK BGR555). Beide `rgb555_to_rgb888()` hatten Rot/Blau vertauscht ->
+SpongeBob-Ladebildschirm lief violett statt rosa.
+
+**Bug 2 — OBJ-Tile-Adressierung in Bitmap-Modi (ppu.cpp):** Der OBJ-Tile-Fetch
+nutzt jetzt Wrap INNERHALB der OBJ-Area (Modi 0-2: 0x10000+32K, Modi 3-5:
+0x14000+16K: `ta = base + (tn*32 % area)`). SpongeBob BfBB (Mode 4) benutzt
+OBJ-Tile-Nummern 776-920; das alte linear `0x14000+num*32` lief ueber das
+Ende des 96K-VRAM und wrappte in die BG-Bitmap (0x02580) -> streifenfoermiger
+Schrott statt Schrift. Verifiziert per unwahrscheinlicher
+Unabhaengig-Dekodierung von VRAM/OAM/Palette: Glyphen Rendern jetzt als
+echte Buchstabenformen (weiss + schwarze Kontur + Hintergrund-Farbschatten).
+
+**Verifikation:**
+- Alle 11 Golden-PNGs vs. Alt: PURE R/B-SWAP (422400 Pixel, 0 Nicht-Swap)
+  -> Emulator-Logik unveraendert.
+- Suite gruen: `run-tests: all ROMs OK (golden-verified)`, alle Unit-Tests
+  0 Failures; Cart-Persistenz gruen/blau OK, GUI-Keys rot OK.
+- Test-ROM-Generatoren (keys/cart) auf hardwarekorrekte Woerter umgestellt
+  (rot=0x7C00, blau=0x001F); api_test-Erwartungen nachgezogen.
+- SpongeBob 600 Frames: Text lesbar (weisse Glyphen), Lade-Animation
+  stabil ab ~Frame 440 (fb-diff=0 bis 760). Die lila Textkanten (0x5A9B)
+  stammen aus dem vom Spiel pro VBlank neu geschriebenen Palette
+  (EWRAM-Puffer enthaelt 0x5a9b) — stabiler, hardware-getreuer Output.
+
+**Naechster Schritt (Step 15, unveraendert):** Lade->Titel-Uebergang von
+SpongeBob debuggen (ROM bootet stabil, Ladebildschirm rendert jetzt korrekt;
+Titelmenue nach 10 s Spielzeit noch nicht erreicht).
