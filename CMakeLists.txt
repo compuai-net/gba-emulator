@@ -8,7 +8,11 @@ if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Debug)
 endif()
 # Warnings-as-errors in Debug (Step 01 acceptance).
-add_compile_options(-Wall -Wextra -Werror $<$<CONFIG:Debug>:-Wno-unused-function>)
+if(MSVC)
+  add_compile_options(/W4 /utf-8)
+else()
+  add_compile_options(-Wall -Wextra -Werror $<$<CONFIG:Debug>:-Wno-unused-function>)
+endif()
 
 # --- gba_core: static lib, NO GUI/audio deps (architectural contract) ---
 add_library(gba_core STATIC
