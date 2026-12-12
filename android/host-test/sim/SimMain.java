@@ -147,6 +147,41 @@ public final class SimMain {
         btnLoad.performClick();
         check("res:210".equals(Toast.shown.get(Toast.shown.size() - 1)), "ST- toast = state_loaded");
 
+        // ---- audio rate: the core ring runs at 48 kHz; the old build
+        // opened AudioTrack at 32768 Hz (slow/off-pitch audio + ring backup).
+        Field trf = Emulator.class.getDeclaredField("track");
+        trf.setAccessible(true);
+        final Object trackObj = trf.get(em);
+        check(trackObj instanceof android.media.AudioTrack
+                        && ((android.media.AudioTrack) trackObj).rate == 48000,
+                "AudioTrack opened at core rate 48000 Hz (was 32768)");
+
+        // ---- race stress: hammer save/load/flush/keys from a SECOND thread
+        // while the emulator thread runs frames, then 5 rapid pause/resume
+        // cycles. The old unprompted onPause flushSave raced nativeRunFrame;
+        // coreLock must serialise everything without deadlocking. ----
+        final File statePath = new File(dir, "saves/gba.state");
+        final boolean[] hammerDone = {false};
+        final Thread hammer = new Thread(() -> {
+            for (int i = 0; i < 100; i++) {
+                em.saveState(statePath.getAbsolutePath());
+                em.loadState(statePath.getAbsolutePath());
+                em.flushSave();
+                em.setKey(1, true);
+                em.setKey(1, false);
+                try { Thread.sleep(3); } catch (InterruptedException e) { return; }
+            }
+            hammerDone[0] = true;
+        }, "ui-hammer");
+        hammer.start();
+        hammer.join(8000);
+        check(!hammer.isAlive() && hammerDone[0], "state/flush/key hammer completed (no deadlock)");
+        check(statePath.length() > 0, "state file survived the hammer storm");
+        Field tf2 = Emulator.class.getDeclaredField("thread");
+        tf2.setAccessible(true);
+        for (int i = 0; i < 5; i++) { act.simOnPause(); act.simOnResume(); }
+        check(tf2.get(em) != null, "emulator thread alive after 5x pause/resume storm");
+
         // ---- pause / resume / destroy ----
         Field tf = Emulator.class.getDeclaredField("thread");
         tf.setAccessible(true);

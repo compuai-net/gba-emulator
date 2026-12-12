@@ -1,19 +1,28 @@
 package net.compuai.gba;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.media.AudioManager;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.view.WindowManager;
-import android.widget.Button;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileWriter;
 import java.io.InputStream;
+import java.io.PrintWriter;
 import java.nio.ByteBuffer;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
 
 /**
  * Front-end shell: pick a .gba ROM (SAF), run it fullscreen in landscape,
@@ -23,6 +32,10 @@ import java.nio.ByteBuffer;
  * NOTE: this build has NO androidx (no Gradle). The Activity result is
  * handled via onActivityResult + REQUEST_PICK_ROM to stay on the plain
  * android.jar that aapt2/javac use in the manual pipeline.
+ *
+ * Debuggability (Honor-200 field report): a global uncaught-exception
+ * handler writes the full stack trace to a log file AND shows a dialog,
+ * so a crash is never silent -- the user can send us the log without adb.
  */
 public final class EmulatorActivity extends Activity {
     private static final String TAG = "gba";
@@ -35,6 +48,7 @@ public final class EmulatorActivity extends Activity {
     private String romPath;
 
     @Override protected void onCreate(Bundle savedInstanceState) {
+        installCrashHandler(); // FIRST: catch everything below, too
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_emulator);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -54,20 +68,26 @@ public final class EmulatorActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        if (emulator == null) {
-            emulator = new Emulator(frameBuf, view);
-        }
-        if (romPath != null && emulator.loadRom(romPath)) {
-            titleView.setText(emulator.getTitle());
-            emulator.start();
+        try {
+            if (emulator == null) {
+                emulator = new Emulator(frameBuf, view); // loads libgba.so
+            }
+            if (romPath != null && emulator.loadRom(romPath)) {
+                titleView.setText(emulator.getTitle());
+                emulator.start();
+            }
+        } catch (Throwable t) {
+            // A visible message beats a silent crash (e.g. UnsatisfiedLinkError).
+            Log.e(TAG, "startup failed", t);
+            toast(getString(R.string.start_failed) + ": " + t);
         }
     }
 
     @Override protected void onPause() {
         super.onPause();
         if (emulator != null) {
-            emulator.flushSave();          // persist dirty cartridge .sav NOW
-            emulator.stop();               // pause (thread joined, audio released)
+            emulator.stop();               // join thread FIRST ...
+            emulator.flushSave();          // ... then persist dirty .sav (no race)
         }
     }
 
@@ -97,11 +117,11 @@ public final class EmulatorActivity extends Activity {
     private void copyToInternal(Uri uri) {
         try (final InputStream in = getContentResolver().openInputStream(uri)) {
             if (in == null) { toast(getString(R.string.copy_failed)); return; }
-            final java.io.File dir = new java.io.File(getFilesDir(), "roms");
+            final File dir = new File(getFilesDir(), "roms");
             if (!dir.exists() && !dir.mkdirs()) { toast(getString(R.string.copy_failed)); return; }
             String name = uri.getLastPathSegment();
             if (name == null || name.isEmpty()) name = "rom-" + System.currentTimeMillis() + ".gba";
-            final java.io.File out = new java.io.File(dir, name);
+            final File out = new File(dir, name);
             try (final FileOutputStream fo = new FileOutputStream(out)) {
                 final byte[] buf = new byte[64 * 1024];
                 int n;
@@ -122,10 +142,10 @@ public final class EmulatorActivity extends Activity {
         }
     }
 
-    private java.io.File stateFile() {
-        final java.io.File dir = new java.io.File(getFilesDir(), "saves");
+    private File stateFile() {
+        final File dir = new File(getFilesDir(), "saves");
         if (!dir.exists()) dir.mkdirs();
-        return new java.io.File(dir, "gba.state");
+        return new File(dir, "gba.state");
     }
 
     private void saveState() {
@@ -142,5 +162,46 @@ public final class EmulatorActivity extends Activity {
 
     private void toast(String msg) {
         runOnUiThread(() -> Toast.makeText(this, msg, Toast.LENGTH_SHORT).show());
+    }
+
+    // ---- crash reporting (no adb needed) ----
+    private void installCrashHandler() {
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> {
+            try { Log.e(TAG, "FATAL on thread " + t.getName(), e); } catch (Throwable ignored) {}
+            try { writeCrashLog(e, t); } catch (Throwable ignored) {}
+            try { showCrashDialog(e); } catch (Throwable ignored) {}
+            if (prev != null) { try { prev.uncaughtException(t, e); } catch (Throwable ignored) {} }
+        });
+    }
+
+    private void writeCrashLog(Throwable e, Thread t) {
+        final String ts = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        File dir = getExternalFilesDir(null);
+        if (dir == null) dir = getFilesDir();
+        final File out = new File(dir, "crash-" + ts + ".log");
+        try (final PrintWriter pw = new PrintWriter(new FileWriter(out))) {
+            pw.println("app: GBA-Emulator " + BuildConfig.VERSION_NAME);
+            pw.println("time: " + new Date());
+            pw.println("device: " + Build.BRAND + " " + Build.MODEL + " (Android " + Build.VERSION.SDK_INT + ")");
+            pw.println("thread: " + t.getName());
+            e.printStackTrace(pw);
+        } catch (Throwable ignored) {
+            Log.w(TAG, "crash log not writable", ignored);
+        }
+        Log.w(TAG, "crash log: " + out);
+    }
+
+    private void showCrashDialog(final Throwable e) {
+        new Handler(Looper.getMainLooper()).post(() -> {
+            try {
+                new AlertDialog.Builder(this)
+                        .setTitle(R.string.crash_title)
+                        .setMessage(e.toString()
+                                + "\n\nLogdatei: Android/data/" + getPackageName() + "/files/")
+                        .setPositiveButton(android.R.string.ok, null)
+                        .show();
+            } catch (Throwable ignored) { /* window gone -- log file is enough */ }
+        });
     }
 }

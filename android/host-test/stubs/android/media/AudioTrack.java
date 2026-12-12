@@ -2,7 +2,8 @@ package android.media;
 public class AudioTrack {
     public static final int MODE_STREAM = 1;
     public int writes; public long samplesWritten; public boolean playing, released;
-    public AudioTrack(AudioAttributes a, AudioFormat f, int bufSize, int mode, int session) {}
+    public int rate;
+    public AudioTrack(AudioAttributes a, AudioFormat f, int bufSize, int mode, int session) { rate = f.sampleRate; }
     public static int getMinBufferSize(int rate, int channelMask, int encoding) { return 4096; }
     public void play() { playing = true; }
     public void stop() {}

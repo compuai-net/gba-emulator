@@ -6,4 +6,6 @@ public class Context {
     public File getFilesDir() { return filesDir; }
     public ContentResolver getContentResolver() { return resolver; }
     public String getString(int resId) { return "res:" + resId; }
+    public File getExternalFilesDir(String type) { return filesDir; } // sim: same dir
+    public String getPackageName() { return "net.compuai.gba"; }
 }

@@ -12,4 +12,6 @@
     <string name="state_saved">Spielstand gespeichert</string>
     <string name="state_loaded">Spielstand geladen</string>
     <string name="state_failed">Spielstand fehlgeschlagen</string>
+    <string name="crash_title">GBA-Emulator abgestuerzt</string>
+    <string name="start_failed">Start fehlgeschlagen</string>
 </resources>

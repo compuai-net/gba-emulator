@@ -51,7 +51,7 @@ final class EmuView extends View implements Emulator.OnFrame {
         direct.clear();
         final ByteBuffer out = shadow[shadowIdx];
         out.clear();
-        copyPixels(direct, out);
+        out.put(direct);   // bulk copy (same capacity), faster than per-byte
         shadowIdx ^= 1;
         final ByteBuffer src = shadow[shadowIdx ^ 1];
         post(new Runnable() {
@@ -61,11 +61,6 @@ final class EmuView extends View implements Emulator.OnFrame {
                 invalidate();
             }
         });
-    }
-
-    private static void copyPixels(ByteBuffer from, ByteBuffer to) {
-        final int n = from.remaining();
-        for (int i = 0; i < n; i++) to.put(i, from.get(i));
     }
 
     @Override protected void onDraw(Canvas canvas) {
