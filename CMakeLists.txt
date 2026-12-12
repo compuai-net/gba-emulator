@@ -59,6 +59,13 @@ if(GBA_BUILD_GUI)
   endif()
   add_executable(gba_gui src/gui/main.cpp)
   target_link_libraries(gba_gui PRIVATE gba_core ${GBA_SDL2_TARGET})
+  # On Windows, SDL.h renames main() to SDL_main() and expects the real
+  # entry to come from the SDL2main lib. Keep the plain main() entry (console
+  # subsystem) so the binary links with static or shared SDL2 alike -- this
+  # matches the non-Windows behaviour, where SDL never renames main().
+  if(WIN32)
+    target_compile_definitions(gba_gui PRIVATE SDL_MAIN_HANDLED)
+  endif()
 endif()
 
 # --- Step 14 unit tests: the public front-end API (includes ONLY gba.h --
