@@ -107,6 +107,30 @@ if [ -x "$CARTT" ]; then
 else
   echo "run-tests: warning: build/gba_cart_tests missing (build first)"; fail=1
 fi
+# Step 12: Savestates. Verified by a unit harness (round-trip framebuffer
+# byte-identical + cycle count identical + loud rejection of wrong-version /
+# bad-magic / truncated files) plus a CLI-level acceptance check: save the
+# machine state mid-run, restore it into a fresh process, and confirm the final
+# framebuffer is byte-identical to an uninterrupted run.
+SAVET="$ROOT/build/gba_savestate_tests"
+SSROM="$ROOT/tests/roms/scroll.gba"
+if [ -x "$SAVET" ] && [ -f "$SSROM" ]; then
+  echo "== gba_savestate_tests (savestate round-trip unit) =="
+  if ! "$SAVET" "$SSROM"; then echo "run-tests: gba_savestate_tests FAILED"; fail=1; fi
+  half=$(( FRAMES / 2 )); rest=$(( FRAMES - half ))
+  "$CLI" --rom "$SSROM" --frames "$FRAMES" --png "$TMP/ss.ref.png" >/dev/null 2>&1
+  "$CLI" --rom "$SSROM" --frames "$half" --save-state "$TMP/ss.state" >/dev/null 2>&1
+  "$CLI" --rom "$SSROM" --load-state "$TMP/ss.state" --frames "$rest" \
+        --png "$TMP/ss.restored.png" >/dev/null 2>&1
+  if cmp -s "$TMP/ss.ref.png" "$TMP/ss.restored.png"; then
+    echo "   savestate CLI round-trip: PNG byte-identical OK"
+  else
+    echo "   savestate CLI round-trip: PNG MISMATCH"; fail=1
+  fi
+  rm -f "$TMP/ss.state" "$TMP/ss.ref.png" "$TMP/ss.restored.png"
+else
+  echo "run-tests: warning: build/gba_savestate_tests or scroll.gba missing"; fail=1
+fi
 shopt -s nullglob
 for rom in "$ROOT"/tests/roms/*.gba; do
   name="$(basename "$rom" .gba)"

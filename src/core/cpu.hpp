@@ -3,6 +3,8 @@
 #include "bus.hpp"
 
 namespace gba {
+    class Writer;
+    class Reader;
 
 // ARM7TDMI CPU state + ARM-mode and Thumb-mode interpreters (Steps 04/05).
 //
@@ -97,6 +99,9 @@ struct Cpu {
     // Reset to GBA boot state: PC = romBase + 8 (boot skips the vector table),
     // SVC mode, IRQ/FIQ masked, all GP regs 0.
     void reset(uint32_t romBase);
+    // Step 12: savestates.
+    void saveState(Writer& w) const;
+    bool loadState(Reader& rd);
 
     // returns cycles consumed by this instruction
     uint32_t step();          // boundary (IRQ poll + EI delay) then dispatch

@@ -6,6 +6,7 @@
 #include "trace.hpp"
 #include "audio.hpp"
 #include "apu.hpp"    // Step 10: APU (sound FIFO + direct-sound playback)
+#include "savestate.hpp"  // Step 12: versioned savestates
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -141,9 +142,24 @@ int gba_run(const Config& cfg, Result& res) {
     const uint64_t hb_every = (hb_env && *hb_env) ? strtoull(hb_env, nullptr, 10) : 0;
     uint64_t last_hb = 0;
 
-    uint64_t budget = cfg.maxCycles
+    // Step 12: --load-state restores the full machine state at this point,
+    // overriding the BIOS-less reset above; --frames then runs that many MORE
+    // frames from the restored cycle count (baseCycles).
+    uint64_t baseCycles = 0;
+    if (!cfg.loadStatePath.empty()) {
+        std::string serr;
+        if (!savestate::loadFile(cfg.loadStatePath, bus, cpu, ppu, apu, &serr)) {
+            std::fprintf(stderr, "error: %s\n", serr.c_str());
+            return 3;
+        }
+        baseCycles = cpu.cycles;
+        std::fprintf(stderr, "savestate: loaded %s (resuming at cycle %llu)\n",
+                     cfg.loadStatePath.c_str(), (unsigned long long)baseCycles);
+    }
+
+    uint64_t budget = baseCycles + (cfg.maxCycles
                     ? cfg.maxCycles
-                    : (uint64_t)cfg.frames * Ppu::kFrameCycles;
+                    : (uint64_t)cfg.frames * Ppu::kFrameCycles);
     while (cpu.cycles < budget) {
         uint32_t c = cpu.step();
         if (c == 0) break;               // defensive: never spin forever
@@ -175,6 +191,16 @@ int gba_run(const Config& cfg, Result& res) {
     }
     res.cycles = cpu.cycles;
     res.frames = res.cycles / (uint64_t)Ppu::kFrameCycles;
+
+    // Step 12: --save-state writes the full machine state after the run.
+    if (!cfg.saveStatePath.empty()) {
+        std::string serr;
+        if (savestate::saveFile(cfg.saveStatePath, bus, cpu, ppu, apu, &serr))
+            std::fprintf(stderr, "savestate: wrote %s (%llu cycles)\n",
+                         cfg.saveStatePath.c_str(), (unsigned long long)cpu.cycles);
+        else
+            std::fprintf(stderr, "error: %s\n", serr.c_str());
+    }
 
     // Step 11: auto-save on clean exit when the cart media was written.
     res.saveMedia = cartMediaName(bus.cartSave().media());

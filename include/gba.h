@@ -19,6 +19,11 @@ struct Config {
     std::string savPath;
     std::string saveType;          // ""/"auto" = sniff; sram/flash/eeprom4k/eeprom8k/none force
     uint32_t savSize = 0;          // force backing size (e.g. 128K flash); 0 = media default
+    // Step 12: savestates.  saveStatePath -> write the full machine state here
+    // after the run; loadStatePath -> load a state at boot (overrides the
+    // BIOS-less reset) and run --frames MORE frames from that point.
+    std::string saveStatePath;
+    std::string loadStatePath;
 };
 
 struct Result {

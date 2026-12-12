@@ -64,6 +64,8 @@
 #include <cstddef>
 
 namespace gba {
+    class Writer;
+    class Reader;
 
 class Bus;  // fwd decl; ppu.hpp includes no project headers -> no cycles
 
@@ -94,6 +96,9 @@ struct Ppu {
     uint32_t totalCycles() const { return total_; }
     // Test hook: render one line immediately, ignoring timing.
     void renderLineNow(int line) { renderLine(line); }
+    // Step 12: savestates (framebuffer + dot-timing state).
+    void saveState(Writer& w) const;
+    bool loadState(Reader& rd);
 
 private:
     Bus* bus_;

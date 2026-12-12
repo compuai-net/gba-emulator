@@ -27,7 +27,9 @@ static void usage() {
         "      --sav-state <p>   alias of --sav\n"
         "      --save <media>    force save media: sram/flash/eeprom4k/"
         "eeprom8k/none (default auto)\n"
-        "      --sav-size <N>    force backing-store size in bytes (e.g. 128K flash)\n");
+        "      --sav-size <N>    force backing-store size in bytes (e.g. 128K flash)\n"
+        "      --save-state <p>  write the full machine state to <p> after the run [Step 12]\n"
+        "      --load-state <p>  load machine state from <p> at boot, then run --frames more\n");
 }
 
 // RGB555 (GBA framebuffer/palette word) -> RGB888 triple.
@@ -86,6 +88,8 @@ int main(int argc, char** argv) {
         else if (a == "--sav" || a == "--sav-state") { cfg.savPath = need(a.c_str()); }
         else if (a == "--save")       { cfg.saveType = need("--save"); }
         else if (a == "--sav-size")   { cfg.savSize = (uint32_t)std::stoul(need("--sav-size")); }
+        else if (a == "--save-state") { cfg.saveStatePath = need("--save-state"); }
+        else if (a == "--load-state") { cfg.loadStatePath = need("--load-state"); }
         else { std::fprintf(stderr, "error: unknown option '%s'\n", a.c_str()); usage(); return 2; }
     }
     if (!haveRom) { std::fprintf(stderr, "error: --rom is required\n"); usage(); return 2; }

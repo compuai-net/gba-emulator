@@ -499,4 +499,41 @@ the loading state machine, the known Step 10b/13 blocker).
 - **Verification:** suite exit 0 — unit 89+88+45+15155+**96** checks 0 failures; persistence
   green->blue for sram/flash/eeprom; all pre-existing goldens byte-identical (no behaviour change).
 - **Step 11 acceptance: COMPLETE** — SRAM, Flash and EEPROM saves all persist across runs.
-- **Next:** Step 12. SpongeBob title still blocked (loading-state, Step 13).
+- **Step 11 acceptance: COMPLETE** — SRAM, Flash and EEPROM saves all persist across runs.
+
+## Step 12 — Savestates (versioned machine state) — DONE, verified, committed
+- **Goal (plan):** save/restore the ENTIRE machine state, versioned; round-trip byte-identical.
+- **New `src/core/savestate.{hpp,cpp}`:** a tiny little-endian `Writer`/`Reader` (explicit
+  field-by-field u8/u16/u32/u64/bytes — no struct memcpy, so no host padding/endianness surprises)
+  plus a versioned format and the `savestate::save/load/saveFile/loadFile` orchestrator.
+- **Format (v1):** `magic[8]="GBASTATE"` | `u32 version=1` | per module `u32 len + payload`
+  (CPU, BUS, PPU, APU). Length-prefixed sections + the version field are the compatibility gate:
+  a wrong magic, wrong version, truncated section or malformed field **fails loudly** (load returns
+  false + a message), never silently corrupts state.
+- **What is serialized:** CPU (r[16], cpsr, thumb, cycles, spsrBank[6], r14Bank[6], ime, eiPending,
+  halted, vectorBase); Bus (ewram 256K, iwram 32K, reserved 15K, palette 1K, vram 96K, oam 1K,
+  MMIO regs 1K, haltReq) + delegated Mmio/Dma/Timers/CartSave; PPU (framebuffer 240x160, line, cyc,
+  total, flags, irqDone, flagDone); Apu (sndCnt L/H/X/Bias, onFlags, chCnt[16], FIFO A/B, latches,
+  sampleCount, PSG ch1-4). **NOT** serialized: the cartridge ROM (reloaded from --rom; immutable) and
+  runtime pointers/callbacks (bus backrefs, trace fn — re-wired at construction).
+- **Per-module `saveState`/`loadState`:** declared in each module header (Writer/Reader fwd-declared),
+  implemented in savestate.cpp (still class members, so they touch private state). Bus delegates to
+  Mmio/Dma/Timers/CartSave. CartSave serializes media+size+flags+CFI/EEPROM machine state+backing
+  vectors (length-prefixed, bounds-checked on load).
+- **CLI / core:** `Config.saveStatePath`/`loadStatePath`; `gba_run` loads the state at boot (overriding
+  the BIOS-less reset; `--frames` then runs that many MORE frames from the restored cycle count via
+  `baseCycles`) and writes the state after the run. CLI `--save-state <p>` / `--load-state <p>`
+  (distinct from the Step 11 `--sav-state`, which is the cart `.sav` alias).
+- **Tests (`tests/savestate_test.cpp`, `gba_savestate_tests`): 11/11.** Round-trip on `scroll.gba`:
+  run 100 frames -> save -> restore into a FRESH machine -> run 100 more -> framebuffer AND cycle count
+  byte-identical to an uninterrupted 200-frame run; a dynamics guard (8360 px differ between frame 100
+  and 200) proves the test is not vacuous; file round-trip via saveFile/loadFile; wrong-version /
+  bad-magic / truncated files all rejected loudly. `run-tests.sh` gained a **savestate section**: the
+  unit harness + a CLI-level acceptance check (save mid-run, restore into a fresh process, final PNG
+  byte-identical to an uninterrupted run — verified at FRAMES=10/60/200).
+- **State blob size:** ~553 KB (565,969 B) for a 256K-EWRAM machine + 96K VRAM + framebuffer.
+- **Verification:** suite exit 0 — unit 89+88+45+15155+96+**11** checks 0 failures; savestate CLI
+  round-trip PNG byte-identical; all pre-existing goldens byte-identical (gba_run change is
+  default-inactive: baseCycles=0, no save/load unless the new flags are set).
+- **Step 12 acceptance: COMPLETE** — round-trip byte-identical; versioned; wrong-version fails loudly.
+- **Next:** Step 13 (compatibility/perf pass; SpongeBob title still blocked — loading-state).

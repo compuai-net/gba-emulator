@@ -92,6 +92,8 @@
 #include <array>
 
 namespace gba {
+    class Writer;
+    class Reader;
 
 class Bus;
 
@@ -153,6 +155,9 @@ public:
 
     bool masterEnabled() const { return masterEn_; }
     uint64_t sampleCount() const { return sampleCount_; }
+    // Step 12: savestates (FIFOs + latches + PSG channels).
+    void saveState(Writer& w) const;
+    bool loadState(Reader& rd);
 
     // Test hooks (Step 10b): current tone frequency index of CH1/CH2 (after
     // sweep) and the CH3 wave digit currently at the shift-register output.

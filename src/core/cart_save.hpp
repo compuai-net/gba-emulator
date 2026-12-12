@@ -40,6 +40,8 @@
 #include <vector>
 
 namespace gba {
+    class Writer;
+    class Reader;
 
 enum class CartMedia : uint8_t {
     None = 0,
@@ -90,6 +92,9 @@ public:
     // --- CARTCNT (0x040000F8): bit0 = SRAM write enable (default 1).
     void     setCartCnt(uint8_t v) { cartCnt_ = v; }
     uint8_t  cartCnt() const { return cartCnt_; }
+    // Step 12: savestates (media + backing store + CFI/EEPROM machine state).
+    void saveState(Writer& w) const;
+    bool loadState(Reader& rd);
 
 private:
     static constexpr uint32_t kSramDefault  = 0x8000;   // GBATEK: SRAM 32 KBytes

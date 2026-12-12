@@ -27,6 +27,8 @@
 #include <cstdint>
 
 namespace gba {
+    class Writer;
+    class Reader;
 
 class Bus;
 
@@ -72,6 +74,9 @@ public:
     // (Step 10: sound DMA uses timing==3, which no VBlank/HBlank signal covers).
     void triggerSpecial();
     const DmaChannel& channel(int c) const { return ch_[c]; }
+    // Step 12: savestates (4 channels).
+    void saveState(Writer& w) const;
+    bool loadState(Reader& rd);
 
 private:
     void runChannel(int c);

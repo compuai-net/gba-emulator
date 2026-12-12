@@ -21,6 +21,7 @@ add_library(gba_core STATIC
   src/core/timers.cpp
   src/core/apu.cpp
   src/core/cart_save.cpp
+  src/core/savestate.cpp
 )
 target_include_directories(gba_core PUBLIC include src)
 
@@ -66,3 +67,8 @@ target_link_libraries(gba_apu_tests PRIVATE gba_core)
 # --- Step 11 unit tests: cartridge backup media (SRAM/Flash/EEPROM + .sav) ---
 add_executable(gba_cart_tests tests/cart_save_test.cpp)
 target_link_libraries(gba_cart_tests PRIVATE gba_core)
+
+# --- Step 12 unit tests: versioned savestates (round-trip + loud failure) ---
+add_executable(gba_savestate_tests tests/savestate_test.cpp)
+target_link_libraries(gba_savestate_tests PRIVATE gba_core)
+target_include_directories(gba_savestate_tests PRIVATE tests)

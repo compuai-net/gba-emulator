@@ -22,6 +22,8 @@
 #include <cstddef>
 
 namespace gba {
+    class Writer;
+    class Reader;
 
 enum class MmioAccess : uint8_t { RW = 0, RO = 1, WO = 2 };
 
@@ -53,6 +55,9 @@ public:
     const MmioReg* find(uint32_t addr) const;      // entry covering addr, or null
     const uint8_t* storage() const { return regs_; }
     static size_t regCount();                      // defined in mmio.cpp (table lives there)
+    // Step 12: savestates (register storage; covered_ is rebuilt from the table).
+    void saveState(Writer& w) const;
+    bool loadState(Reader& rd);
 
 private:
     uint8_t regs_[kSize];

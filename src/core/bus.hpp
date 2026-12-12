@@ -9,6 +9,8 @@
 #include "cart_save.hpp"
 
 namespace gba {
+    class Writer;
+    class Reader;
 
 class Ppu;  // Step 06: PPU hooks into the IO window (DISPSTAT/VCOUNT).
 class Apu;  // Step 10: APU serves the sound MMIO window 0x4000600-0x400063F.
@@ -65,6 +67,9 @@ public:
     // sample per overflow of the FIFO's selected timer; GBATEK "DMA-Sound
     // Playback Procedure").  which = timer index (0=TM0, 1=TM1 matter).
     void soundTimerOverflow(int which);
+    // Step 12: savestates (memory + MMIO + DMA + timers + cart + halt).
+    void saveState(Writer& w) const;
+    bool loadState(Reader& rd);
 
 private:
     uint8_t ewram_[0x40000] = {};

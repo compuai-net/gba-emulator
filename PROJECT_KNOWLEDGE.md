@@ -577,3 +577,53 @@ All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
   colour/logic bug before suspecting the save backend; `dirty=false` + correct read-back proves the
   backend. Also: default `<rom>.sav` silently creates artefacts next to test ROMs — keep them out of
   git and out of the golden loop.
+
+## Step 12 — Savestates (versioned machine state)
+- **Module:** `src/core/savestate.{hpp,cpp}`. A minimal little-endian `Writer`/`Reader` (explicit
+  field-by-field u8/u16/u32/u64/bytes — NO struct memcpy, so the blob has no host padding or
+  endianness assumptions and a round-trip is a byte-for-byte identity on machine state).
+- **Format (v1):** `magic[8]="GBASTATE"` | `u32 version` (kVersion=1) | per module `u32 payloadLen`
+  + payload, in order CPU, BUS, PPU, APU. Length-prefixed sections let a future version add/skip
+  modules; the version field is the hard gate. `savestate::load` returns false + sets `*err` on bad
+  magic, wrong version, truncation, section overrun, or any malformed field — it NEVER loads silently.
+- **Serialized state:**
+  - Cpu: r[16], cpsr, thumb, cycles, spsrBank[6], r14Bank[6], ime/eiPending/halted (packed u8),
+    vectorBase. (bus ptr + traceInstr callback are runtime, not serialized.)
+  - Bus: ewram 0x40000, iwram 0x8000, reserved 0x3C00, palette 0x200xu16, vram 0x18000, oam 0x400
+    (raw bytes), MMIO regs 0x400 (covered_ rebuilt from the table in the Mmio ctor), haltReq; then
+    delegates to Mmio, Dma (ch_[4]), Timers (t_[4]+ovfTotal[4]), CartSave. ROM is NOT serialized.
+  - Ppu: fb_[240*160] u32, line_, cyc_, total_, flags_, irqDone_, flagDone_.
+  - Apu: sndCntL/H/X/Bias, masterEn, onFlags, chCnt[16], FIFO A/B (data[32]+head/tail/count),
+    fifoCurA/B, sampleCount, PSG ch1/ch2 (PsgTone: freq/duty/env/len/started/off/phase/toneInc/sweep),
+    ch3 (PsgCh3: bank/twoBanks/length/vol/rate/len/accs/shLo/shHi/curBank/digitsPlayed/waveRam[2][16]),
+    ch4 (PsgCh4: divR/width7/shiftS/env/len/accs/lfsr/noiseOut).
+  - CartSave: media, size, forced/detected/loaded/dirty, cartCnt, bank, CFI flags+flashState, EEPROM
+    bitstream state (eepState/Cmd/Addr/Data/Resp/Ready), then the sram_/flash_/eeprom_/eepResp_ vectors
+    (length-prefixed, bounds-checked on load).
+- **Implementation layout:** each module header forward-declares `Writer`/`Reader` and declares
+  `saveState(Writer&) const` / `loadState(Reader&)`; the member bodies all live in savestate.cpp (they
+  are still class members, so they may touch private state). Bus::save/load delegate to its sub-modules.
+- **Core/CLI integration:** `Config.saveStatePath` / `Config.loadStatePath`. In `gba_run`, a non-empty
+  `loadStatePath` loads the state right after the BIOS-less reset (overriding it) and records
+  `baseCycles = cpu.cycles`; the run budget becomes `baseCycles + (maxCycles ? maxCycles :
+  frames*kFrameCycles)`, so `--frames N` after a load runs N MORE frames. A non-empty `saveStatePath`
+  writes the state after the run. CLI flags `--save-state <p>` / `--load-state <p>` (NOT to be confused
+  with the Step 11 `--sav-state`, the cart `.sav` alias). A load failure prints the error and returns 3.
+- **Test (`tests/savestate_test.cpp` -> `gba_savestate_tests <rom>`): 11/11.** It mirrors gba_run's
+  init + main loop verbatim (same audio-ring pacing `cpu.cycles/350` capped at ring capacity, same
+  `apu.fifoLow() -> bus.dma().triggerSpecial()`). Round-trip on scroll.gba: 100 frames -> save ->
+  restore into a FRESH machine -> 100 more -> framebuffer AND cycle count identical to an uninterrupted
+  200-frame run. A dynamics guard asserts the ROM changes >=1 px between frame 100 and 200 (scroll.gba:
+  8360 px) so a static screen cannot make the test vacuously pass. Also: file round-trip via
+  saveFile/loadFile, and wrong-version / bad-magic / truncated all rejected loudly.
+- **run-tests.sh:** a "savestate section" runs the unit harness on scroll.gba + a CLI acceptance check
+  (save at FRAMES/2, restore + run FRAMES-FRAMES/2, final PNG byte-identical to a full FRAMES run;
+  verified at FRAMES=10/60/200). scroll.gba is the savestate test ROM (dynamic BG scroll).
+- **Blob size:** ~553 KB (565,969 B) for the default machine (256K EWRAM + 96K VRAM + 153.6K fb + regs).
+- **Why default-inactive is safe:** the gba_run change only alters the budget when `loadStatePath` is
+  set (baseCycles stays 0 otherwise) and only writes when `saveStatePath` is set, so every existing
+  golden run is untouched (all pre-existing goldens stayed byte-identical).
+- **Pitfall (this step):** the test's per-pixel stderr diffs from the DYNAMICS comparison (fb at frame
+  100 vs 200) interleave with the stdout progress lines and look like round-trip failures — they are
+  expected (the screen scrolls). The round-trip check itself (fbRef vs fbB) printed nothing and passed.
+  Also: a piped `| sed` masks the test's exit code ($? is sed's), so verify rc without a trailing pipe.

@@ -23,6 +23,8 @@
 #include <cstdint>
 
 namespace gba {
+    class Writer;
+    class Reader;
 
 class Bus;
 
@@ -36,6 +38,9 @@ public:
     // bypassed for this window: Timers owns the state).
     void onWrite(uint32_t addr, uint32_t val, uint8_t size);
     uint32_t onRead(uint32_t addr, uint8_t size) const;
+    // Step 12: savestates (TM0..TM3 + overflow totals).
+    void saveState(Writer& w) const;
+    bool loadState(Reader& rd);
     // Diagnostic (irq-storm investigation): cumulative overflow counts per timer.
     uint64_t ovfTotal[4] = {};
 
