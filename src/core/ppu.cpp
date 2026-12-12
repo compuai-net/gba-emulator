@@ -207,14 +207,21 @@ void Ppu::renderLine(int line) {
     BgPixel px[kScreenW];
     for (int x = 0; x < kScreenW; x++) { px[x].opaque = false; px[x].prio = 3; px[x].col = 0; }
 
-    if (mode <= 2) {
-        // Text modes. Mode 0: BG0-3; mode 1: BG0/BG1 (BG2 affine = later Step
-        // 07 checkpoint); mode 2: affine only -> backdrop for now.
-        int bgMask = 0;
-        if (mode == 0) bgMask = (dc >> 8) & 0x0F;
-        else if (mode == 1) bgMask = 0x03;
+    if (mode == 0) {
+        // Text mode: BG0-3 (DISPCNT bits 8-11 master enables).
+        int bgMask = (dc >> 8) & 0x0F;
         for (int bg = 0; bg < 4; bg++)
             if ((bgMask >> bg) & 1) renderTextBg(bg, line, wm, px);
+    } else if (mode == 1) {
+        // Mixed: BG0/BG1 text + BG2 affine (GBATEK BG-mode table).
+        int bgMask = (dc >> 8) & 0x03;
+        for (int bg = 0; bg < 2; bg++)
+            if ((bgMask >> bg) & 1) renderTextBg(bg, line, wm, px);
+        renderAffineBg(2, line, wm, px);          // self-gates on bit 10
+    } else if (mode == 2) {
+        // Affine mode: BG2 + BG3.
+        renderAffineBg(2, line, wm, px);
+        renderAffineBg(3, line, wm, px);
     } else if (mode == 3) {
         // 16-bit bitmap at 0x06000000, 480 bytes/line, no transparency.
         for (int x = 0; x < kScreenW; x++) {
@@ -299,6 +306,70 @@ void Ppu::renderTextBg(int bg, int line, const WinMask* wm, BgPixel* px) const {
         if (doFade && wm[sx].effect) col = applyFade(col, fmode, evy);
         // Merge: strictly higher priority wins; equal -> lower BG number
         // (scanned first) wins (GBATEK: BG0 highest ... BG3 lowest).
+        if (!px[sx].opaque || prio < px[sx].prio) {
+            px[sx].opaque = true;
+            px[sx].prio = (uint8_t)prio;
+            px[sx].col = col;
+        }
+    }
+}
+
+void Ppu::renderAffineBg(int bg, int line, const WinMask* wm, BgPixel* px) const {
+    uint16_t dc = io16(0x00);
+    if (!((dc >> (8 + bg)) & 1u)) return;           // BG disabled (DISPCNT master)
+    uint16_t cnt = io16(8u + 2u * (uint32_t)bg);    // BGCNT
+    int prio      = cnt & 0x3;
+    int charBase  = (cnt >> 2) & 0x3;               // 16K blocks
+    int wrap      = (cnt >> 13) & 1;                // BG2/3: overflow wraparound
+    int size      = (cnt >> 14) & 0x3;
+    int mapPx     = 128 << size;                    // 128..1024 pixels
+    int tiles     = mapPx >> 3;                     // 16..128 tiles per row
+    uint32_t mapBase  = (uint32_t)((cnt >> 8) & 0x1F) * 0x800u;   // VRAM offset
+    uint32_t charAddr = (uint32_t)charBase * 0x4000u;             // VRAM offset
+
+    // Affine parameters (GBATEK 0x20-0x36): s16, 8-bit fractional portion.
+    uint32_t pbase = (bg == 2) ? 0x20u : 0x30u;
+    int pa = (int16_t)io16(pbase + 0u);
+    int pb = (int16_t)io16(pbase + 2u);
+    int pc = (int16_t)io16(pbase + 4u);
+    int pd = (int16_t)io16(pbase + 6u);
+    // Reference points (GBATEK 0x28-0x3E): s32, bits 0-27 used (8 fractional,
+    // 19 integer, 1 sign); source position of the pixel at the display's
+    // upper left.  Internal-register model: line y origin = ref + y*(dmx,dmy).
+    int32_t bx = (int32_t)((uint32_t)io16(pbase + 8u) | ((uint32_t)io16(pbase + 10u) << 16));
+    int32_t by = (int32_t)((uint32_t)io16(pbase + 12u) | ((uint32_t)io16(pbase + 14u) << 16));
+    int32_t baseX = bx + pb * line;
+    int32_t baseY = by + pd * line;
+
+    // Brightness color special effect (same gating as renderTextBg).
+    uint16_t bldcnt = io16(0x50);
+    int      fmode  = (bldcnt >> 6) & 3;
+    bool     isTgt  = ((bldcnt >> bg) & 1) != 0;
+    int      evy    = io16(0x54) & 0x1F; if (evy > 16) evy = 16;
+    bool     doFade = isTgt && (fmode == 2 || fmode == 3);
+
+    for (int sx = 0; sx < kScreenW; sx++) {
+        // Step 07: the pixel's window region must allow this BG.
+        if (!((wm[sx].bg >> bg) & 1)) continue;
+        int32_t sxf = baseX + pa * sx;
+        int32_t syf = baseY + pc * sx;
+        int srcX = sxf >> 8;                        // arithmetic shift = floor
+        int srcY = syf >> 8;
+        if (wrap) {
+            srcX &= mapPx - 1;                      // power-of-two modulo
+            srcY &= mapPx - 1;
+        } else if ((unsigned)srcX >= (unsigned)mapPx ||
+                   (unsigned)srcY >= (unsigned)mapPx) {
+            continue;                               // transparent -> backdrop
+        }
+        int tx = srcX >> 3, ty = srcY >> 3;
+        int tileNo = vram8(mapBase + (uint32_t)(ty * tiles + tx));
+        uint32_t ta = charAddr + (uint32_t)tileNo * 64u;   // 8bpp: 64 B/tile
+        int idx = vram8(ta + (uint32_t)(srcY & 7) * 8u + (uint32_t)(srcX & 7));
+        if (idx == 0) continue;                     // transparent
+        uint16_t col = pal16((uint32_t)idx * 2u);   // 256 colours / 1 palette
+        if (doFade && wm[sx].effect) col = applyFade(col, fmode, evy);
+        // Merge: strictly higher priority wins; equal -> lower BG number wins.
         if (!px[sx].opaque || prio < px[sx].prio) {
             px[sx].opaque = true;
             px[sx].prio = (uint8_t)prio;

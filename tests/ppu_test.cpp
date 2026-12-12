@@ -405,6 +405,103 @@ static void test_color_effects() {
     }
 }
 
+
+// ------------------------------------------------- Step 07: affine BG2/BG3
+// Scene: tile 0 (8bpp) pixel (lx,ly) = idx 1+ly*8+lx (1..64); tile 1 = idx 3.
+// Map: 16x16 tiles (BGCNT size 0 = 128x128 px), all tile 0 except map[5]=1.
+// Palette[idx] = idx (rendered colour == idx); palette[0] = 0xABCD backdrop.
+// Expected values derived from an independent GBATEK-formula reference model.
+static void setupAffine(Bus& bus, uint16_t dispcnt, uint16_t bg2cnt,
+                        int pa, int pb, int pc, int pd, int bx, int by) {
+    write16(bus, 0x04000000, dispcnt, 0);
+    write16(bus, 0x0400000C, bg2cnt, 0);          // BGCNT2
+    write16(bus, 0x0400000E, bg2cnt, 0);          // BGCNT3 (mirror scene)
+    for (int i = 0; i < 64; i++)                  // tile 0: gradient idx 1..64
+        bus.write8(0x06004000 + i, (uint8_t)(1 + i), 0);
+    for (int i = 0; i < 64; i++)                  // tile 1: solid idx 3
+        bus.write8(0x06004040 + i, 3, 0);
+    for (int i = 0; i < 256; i++)                 // map: all tile 0 ...
+        bus.write8(0x06000000 + i, 0, 0);
+    bus.write8(0x06000005, 1, 0);                 // ... except map[5] = tile 1
+    for (int i = 1; i <= 64; i++) pal16(bus, (uint32_t)i * 2, (uint16_t)i);
+    pal16(bus, 0, 0xABCD);                        // backdrop
+    write16(bus, 0x04000020, (uint16_t)pa, 0);    // BG2 PA..PD
+    write16(bus, 0x04000022, (uint16_t)pb, 0);
+    write16(bus, 0x04000024, (uint16_t)pc, 0);
+    write16(bus, 0x04000026, (uint16_t)pd, 0);
+    bus.write32(0x04000028, (uint32_t)bx, 0);     // BG2 reference point
+    bus.write32(0x0400002C, (uint32_t)by, 0);
+    write16(bus, 0x04000030, (uint16_t)pa, 0);    // BG3 mirrors BG2
+    write16(bus, 0x04000032, (uint16_t)pb, 0);
+    write16(bus, 0x04000034, (uint16_t)pc, 0);
+    write16(bus, 0x04000036, (uint16_t)pd, 0);
+    bus.write32(0x04000038, (uint32_t)bx, 0);
+    bus.write32(0x0400003C, (uint32_t)by, 0);
+}
+
+static void test_affine() {
+    // A) 2x magnification (PA=PD=0.5 in Q8.8), no rotation, wrap off.
+    {
+        Bus bus; Ppu ppu(&bus); bus.attachPpu(&ppu);
+        setupAffine(bus, 0x0C02, 0x0004, 128, 0, 0, 128, 0, 0);
+        ppu.renderLineNow(0);
+        CHECK(ppu.fb()[0] == 1,  "affine 2x: (0,0) -> idx 1");
+        CHECK(ppu.fb()[2] == 2,  "affine 2x: (2,0) -> idx 2");
+        CHECK(ppu.fb()[14] == 8, "affine 2x: (14,0) -> idx 8");
+        CHECK(ppu.fb()[16] == 1, "affine 2x: (16,0) -> next tile, idx 1");
+        CHECK(ppu.fb()[90] == 3, "affine 2x: (90,0) -> map[5] tile 1, idx 3");
+        ppu.renderLineNow(4);
+        CHECK(ppu.fb()[4 * 240 + 0] == 17,  "affine 2x: line 4 x=0 -> idx 17");
+        CHECK(ppu.fb()[4 * 240 + 10] == 22, "affine 2x: line 4 x=10 -> idx 22");
+    }
+    // B) 45-degree rotation (cos/sin ~ 181/256), wrap on.
+    {
+        Bus bus; Ppu ppu(&bus); bus.attachPpu(&ppu);
+        setupAffine(bus, 0x0C02, 0x2004, 181, 0xFF4B, 181, 181, 0, 0);
+        ppu.renderLineNow(0);
+        CHECK(ppu.fb()[0] == 1,  "affine rot: (0,0) -> idx 1");
+        CHECK(ppu.fb()[1] == 1,  "affine rot: (1,0) -> idx 1 (subpixel)");
+        CHECK(ppu.fb()[2] == 10, "affine rot: (2,0) -> idx 10");
+        ppu.renderLineNow(10);
+        CHECK(ppu.fb()[10 * 240 + 10] == 49, "affine rot: line 10 x=10 -> idx 49");
+        ppu.renderLineNow(5);
+        CHECK(ppu.fb()[5 * 240 + 200] == 2,  "affine rot: line 5 x=200 -> idx 2 (wrapped)");
+    }
+    // C) overflow: wrap off -> transparent (backdrop); wrap on -> wrapped.
+    {
+        Bus busA; Ppu ppuA(&busA); busA.attachPpu(&ppuA);
+        setupAffine(busA, 0x0C02, 0x0004, 256, 0, 0, 256, 0, 0);
+        ppuA.renderLineNow(0);
+        CHECK(ppuA.fb()[100] == 5,      "affine 1x: in-range pixel -> idx 5");
+        CHECK(ppuA.fb()[200] == 0xABCD, "affine wrap-off: x=200 out of range -> backdrop");
+        CHECK(ppuA.fb()[239] == 0xABCD, "affine wrap-off: x=239 out of range -> backdrop");
+        Bus busB; Ppu ppuB(&busB); busB.attachPpu(&ppuB);
+        setupAffine(busB, 0x0C02, 0x2004, 256, 0, 0, 256, 0, 0);
+        ppuB.renderLineNow(0);
+        CHECK(ppuB.fb()[200] == 1, "affine wrap-on: x=200 -> src 72, idx 1");
+        CHECK(ppuB.fb()[239] == 8, "affine wrap-on: x=239 -> src 111, idx 8");
+    }
+    // D) Mode 1: BG2 affine enabled via DISPCNT bit 10.
+    {
+        Bus bus; Ppu ppu(&bus); bus.attachPpu(&ppu);
+        setupAffine(bus, 0x0401, 0x0004, 128, 0, 0, 128, 0, 0);
+        ppu.renderLineNow(0);
+        CHECK(ppu.fb()[0] == 1,  "mode 1: BG2 affine renders");
+        CHECK(ppu.fb()[90] == 3, "mode 1: BG2 affine map[5] -> idx 3");
+    }
+    // E) per-scanline reference increment (PD = 1 px/line, internal-reg model).
+    {
+        Bus bus; Ppu ppu(&bus); bus.attachPpu(&ppu);
+        setupAffine(bus, 0x0C02, 0x2004, 256, 0, 0, 256, 0, 0);
+        ppu.renderLineNow(0);
+        CHECK(ppu.fb()[0] == 1,          "affine scanline: line 0 -> idx 1");
+        ppu.renderLineNow(4);
+        CHECK(ppu.fb()[4 * 240] == 33,   "affine scanline: line 4 -> idx 33 (+4 rows)");
+        ppu.renderLineNow(8);
+        CHECK(ppu.fb()[8 * 240] == 1,    "affine scanline: line 8 -> idx 1 (+8 rows, wrapped)");
+    }
+}
+
 int main() {
     test_timing();
     test_mode3();
@@ -416,6 +513,7 @@ int main() {
     test_windows();
     test_color_effects();
     test_integration();
+    test_affine();
     std::printf("gba_ppu_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

@@ -367,3 +367,29 @@ pixel-exact on mode3.png (old (247,0,0) -> new (0,0,247), 0 non-swap diffs over 
 only `mode3.png` golden changed (dummy/scroll are grayscale/empty fb) and was re-recorded.
 **Lesson:** golden PNGs embed the converter's channel order -- fixing a converter bug requires
 re-recording PNG goldens (trace.log/wav are converter-independent and stay byte-identical).
+
+### Step 07 — Affine BG2/BG3 (modes 1/2) (DONE, verified 2026-12-12)
+**Register map (GBATEK "GBA I/O Map" + "LCD I/O BG Rotation/Scaling", problemkaputt.de/gbatek.htm):**
+BG2 PA/PB/PC/PD @ 0x4000020/22/24/26 (s16: bits 0-7 fractional, 8-14 integer, 15 sign — Q8.8);
+BG2X/Y @ 0x4000028/2C (s32, bits 0-27 used: 8 fractional + 19 integer + 1 sign); BG3 mirrors @ 0x30-0x3E.
+An earlier working note claiming affine regs at "0x1000-0x101F" was WRONG (that layout is NDS-style);
+the GBA window is 0x20-0x3E. The Step-03 MMIO registry (io_regs.json -> mmio_table.inc) already had all
+12 entries (PA-PD 2-byte W, X/Y 4-byte W); Mmio::writeByte lands every byte in the raw storage the PPU
+reads, so 16/32-bit writes both work.
+**Math:** source(x, y) = ((BGx + x*PA + y*PB) >> 8, (BGy + x*PC + y*PD) >> 8) — Q8.8, arithmetic shift =
+floor. Internal-register model (GBATEK): ref latched at VBlank, += (dmx,dmy) per scanline => line origin =
+ref + line*(PB,PD). Deviation: mid-frame ref writes not latched per-scanline (plan wants PPU = pure f(regs, line)).
+**Map/tiles:** rot/scal map = 1 byte per 8x8 tile (0-255, no flips); size BGCNT 14-15 => 16x16..128x128
+tiles (128x128..1024x1024 px; map 0x100..0x4000 B). GBATEK: rot/scal is ALWAYS 256 colours / 1 palette =>
+8bpp tiles (64 B), palette = entire 512-byte BG palette RAM (pal16(idx*2)); BGCNT bit 7 ignored for affine
+(documented deviation). Overflow: BGCNT bit 13 = 1 -> wrap modulo map size (power-of-two AND); 0 -> transparent.
+**Routing:** mode 0 = BG0-3 text; mode 1 = BG0/BG1 text + BG2 affine; mode 2 = BG2+BG3 affine. renderAffineBg
+self-gates on its DISPCNT bit, merges by BGCNT priority (equal -> lower BG wins), honours window masks +
+BLDCNT/BLDY brightness like renderTextBg.
+**Verification:** +22 unit checks (ppu_test test_affine, 88 total) against an independent Python reference
+model of the GBATEK formula (2x scale, 45-degree rotation, wrap on/off, mode-1 enable, per-scanline ref).
+ROM tests/roms/affine.gba (gen_affine_test.py, keystone): Mode 2, BG2 rotated red stripes animated via
+BG2X += 256 per VBlank, BG3 2x green stripes, black backdrop; animation proven by frame 10 vs 11 differing
+in 38400/38400 px (odd shift inverts the 2-px stripe phase). Golden recorded; previous goldens byte-identical.
+**Lesson:** an animated-ROM golden can look "static" if the chosen frame counts land on the same pattern
+phase (stripe period 2 px: shifts 10 and 20 px are both even) — compare odd/even frame counts to prove motion.

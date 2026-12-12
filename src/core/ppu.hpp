@@ -41,8 +41,15 @@
 //     (BD 1st-target bit 5) included.
 //
 // NOT implemented (later steps; documented deviations in WORKSTATE.md):
-//   - Affine BG2/BG3 + rotation/scaling (Step 07, later checkpoint): mode 1
-//     BG2, mode 2 -> backdrop only; OBJs with attr0 bit 8 (rot/scal) skipped.
+//   - Step 07: affine BG2/BG3 (modes 1/2) -- A-D matrices (s16 Q8.8 @
+//     0x20-0x36), reference points (s32, bits 0-27 @ 0x28-0x3E), per-scanline
+//     internal-register model (origin = ref + line*(dmx,dmy)), 1-byte map
+//     entries (tile 0-255, no flips), 8bpp tiles (256 colours / 1 palette),
+//     overflow wraparound (BGCNT bit 13) or transparency, priority + window
+//     masks + brightness effects like text BGs.  Deviations: mid-frame
+//     reference-point writes are not latched per-scanline (pure-function
+//     model per plan Step 07 note); OBJs with attr0 bit 8 (rot/scal) still
+//     skipped (later checkpoint).
 //   - OBJ-window region (DISPCNT bit 15), alpha blending (BLDCNT mode 1) +
 //     semi-transparent OBJs, mosaic, audio DMA/AFR -- later checkpoints.
 //   - CPU access windows (VRAM/OAM/palette H/VBlank restrictions, DISPCNT
@@ -120,6 +127,9 @@ private:
     void computeWinMasks(int line, uint16_t dc, WinMask* out) const;
     static uint16_t applyFade(uint16_t col, int mode, int evy); // brightness +/-
     void renderTextBg(int bg, int line, const WinMask* wm, BgPixel* px) const;
+    // Step 07: affine BG2/BG3 (modes 1/2) -- 8bpp tiles, 1-byte map entries
+    // (GBATEK: rot/scal is always 256 colours / 1 palette).
+    void renderAffineBg(int bg, int line, const WinMask* wm, BgPixel* px) const;
     // OBJ pass; composites over the BG state (text) or directly (bitmap).
     void renderObjs(int line, int mode, const WinMask* wm, uint16_t backdrop,
                     const BgPixel* bgPx, uint32_t* row) const;

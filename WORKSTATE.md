@@ -5,54 +5,18 @@ Implement the GBA emulator from /workspace/gba-emulator-plan/ (14 steps), test R
 User writes German; replies in German. Standing instruction: keep WORKSTATE / PROJECT_KNOWLEDGE updated
 and committed ("Continue and make checkpoints"). Finish a step before stopping.
 
-## Current status
-**Step 07 (windows + colour special effects) DONE and golden-verified this commit.** WIN0/WIN1 + outside
-window masks (WIN0H/WIN0V/WIN1H/WIN1V, WININ/WINOUT, DISPCNT bits 13-15) plus the brightness colour-effect
-path (BLDCNT modes 0-3, BLDALPHA EVA/EVB, BLDY EVY) are implemented in `src/core/ppu.cpp` and covered by
-22 new PPU unit checks (44 -> 66). A homebrew window/effect test ROM `tests/roms/winfx.gba`
-(`tests/asm/gen_winfx_test.py`) renders a solid-red BG0 with a brightened WIN0 rectangle over the blue
-backdrop; golden `tests/golden/winfx.{png,trace.log,wav}` recorded. **Also fixed a genuine display bug:**
-the CLI PNG converter (`src/cli/main.cpp`) decoded the GBA framebuffer as BGR555 (bits 0-4 = blue) while the
-GBA hardware and `Ppu::applyFade` use RGB555 (bits 0-4 = **red**); re-pointed it to RGB555. This is a pure
-R<->B channel swap (proven pixel-exact on mode3.png: old (247,0,0) -> new (0,0,247), zero non-swap diffs);
-only `mode3.png` golden changed (dummy/scroll are grayscale/empty), re-recorded.
-Earlier in this line of work: Step 06 SWI/LR-clobber fix (per-mode r14 banking + non-SVC boot mode) and the
-Step-10 APU sound-window fix (APU re-pointed from the wrong 0x4000600 window to the real 0x4000060 sound
-block; sound FIFO feed 0 -> 71,971 writes/300f, WAV audible). SpongeBob's title is STILL not rendered — the
-cart paints its loading screen + audio but never transitions (parked in the loading/audio state machine;
-needs deep RE of the loader or the full BIOS, Step 13).
-Full suite green: unit 85/85, ARM 56/56, Thumb 43/43, PPU 66/66, DMA 20/20, APU 27/27; all ROM goldens
-(dummy/mode3/scroll/winfx) byte-identical across separate process runs (`bash scripts/run-tests.sh` →
-EXIT=0, "all ROMs OK (golden-verified)").
-
-ACCEPTANCE (a) DONE: Mode-3 homebrew golden — tests/roms/mode3.gba (gen_mode3_test.py, keystone 0.9.2)
-fills the 240x160 Mode-3 framebuffer with four colour bands, switches DISPCNT; header valid
-(GBAMODE3/AGB3/fixed=0x96/checksum OK). Proves the PPU bitmap path end-to-end, no BIOS.
-
-ACCEPTANCE (b) DONE: smooth scrolling text-BG homebrew — tests/roms/scroll.gba (gen_scroll_test.py).
-Mode-0 256-colour text BG0 (charBase 0, screenBase 2 → tilemap at VRAM 0x1000), filled with a
-"COMPUAI " marquee of 8x8 glyph tiles; scrolled +4 px every VBlank via BG0HOFS, polled through
-DISPSTAT so every offset write lands inside VBlank → smooth, no tearing. Golden-protected:
-tests/golden/scroll.{png,trace.log,wav}, byte-identical across separate process runs; 10 frames =
-2 808 961 cycles (deterministic). Header GBASCROLL/AGBS/checksum OK.
-
-CPU fix that unblocked (b) (src/core/cpu.cpp): halfword/signed single transfers (LDRH/STRH/LDRSB/LDRSH)
-with post-indexed (P=0) or register-offset addressing were mis-dispatched — the post-indexed immediate
-form fell outside the b27_24==1 gate and silently no-oped (scroll.gba tilemap fill never stored).
-Now: immediate-offset halfword class gated on bits[27:25]=000 + bit22=1 + bits[7:4]∈{B,D,F} (handles
-P=0/P=1, pre/post writeback); register-offset halfword branch gated on bit22=0 (no dp fall-through
-collision; ARMv4T has no shifted register offset for halfword forms — keystone-verified). 11 new ARM
-cases cover post-indexed + register-offset LDRH/STRH/LDRSB/LDRSH; golden tests/golden/cpu_arm.txt
-re-recorded (56 cases, checksum 6f9a221054d99193). dummy/mode3 goldens reproduced byte-identical
-(re-record produced no diff — the earlier "DIFFERS" alarm was a harness-invocation artifact: the
-deadbeef trace lines come from --dump-ewram, which run-tests.sh passes and my manual run did not).
-
-SpongeBob (acceptance (c)) still BLOCKED: the timer fix (d7846b1) got it out of the old HALT loop and the
-SWI/LR-clobber fix (this commit) got it out of the `bl wrapper; swi; mov pc,lr` BIOS-call loop — it now boots
-far (VRAM clear, palette, DISPCNT, ~196 KB EWRAM decompress) AND runs its IWRAM audio driver (DMA2CNT_H
-0xb640/0x0 re-arm loop, sound-FIFO feed) — but the title still does NOT render: the ROM is parked in a
-loading/audio state machine (see "SpongeBob boot state"). Rendering it needs the APU (Step 10) finished or
-deep RE of the audio/loading driver.
+**Step 07 affine BG2/BG3 DONE and golden-verified this commit.** Mode 1 (BG0/BG1 text + BG2 affine) and
+Mode 2 (BG2+BG3 affine) now render rotated/scaled backgrounds: A-D matrices (BG2PA..BG3PD, s16 Q8.8 @
+0x4000020-0x36), reference points (BG2X/Y, BG3X/Y, s32 bits 0-27 @ 0x28-0x3E), per-scanline internal-register
+model (line origin = ref + line*(dmx,dmy)), 1-byte map entries (tile 0-255, no flips), 8bpp tiles (256 colours /
+1 palette per GBATEK), overflow wraparound (BGCNT bit 13) or transparency, priority + window masks + brightness
+effects shared with the text-BG path. 22 new PPU unit checks (66 -> 88) validated against an independent
+GBATEK-formula reference model. Homebrew animated ROM `tests/roms/affine.gba` (`tests/asm/gen_affine_test.py`):
+Mode 2, BG2 = 45-degree rotated red stripes (PA/PD=181, PB=-181, PC=181) sliding +1 source px per VBlank
+(BG2X += 256), BG3 = 2x-magnified green stripes (PA/PD=128), black backdrop; golden recorded. All previous
+goldens byte-identical (suite SUITE_EXIT=0).
+Earlier this line: Step 07 windows + colour effects + CLI PNG R/B-swap fix (commit 45d544f); Step-10 APU
+sound-window fix (3a164a1); Step-06 SWI/LR-clobber fix (943b4d4).
 
 ## Done (verified)
 - Step 01 (1918407): skeleton, CMake/Ninja, targets, Bus routing, dummy ROM, run-tests.sh.
@@ -273,6 +237,34 @@ remaining blocker is the loader state machine, not audio.
   (was blue), matching GBA hardware + `Ppu::applyFade`. Pure R<->B swap; only mode3.png golden changed and was
   re-recorded (verified pixel-exact swap, 0 non-swap diffs). dummy/scroll PNGs unchanged (grayscale/empty fb).
 
+### Step 07 affine BG2/BG3 (DONE, verified 2026-12-12)
+- **Register map (GBATEK-verified, problemkaputt.de/gbatek.htm "GBA I/O Map" + "LCD I/O BG Rotation/Scaling"):**
+  BG2 PA/PB/PC/PD = 0x4000020/22/24/26 (s16, bits 0-7 fractional, 8-14 integer, 15 sign); BG2X/Y = 0x28/0x2C
+  (s32, bits 0-27 used: 8 fractional + 19 integer + sign); BG3 mirrors at 0x30-0x3E. NOTE: an early working
+  note claimed "0x1000-0x101F" — that is WRONG (NDS-style); the GBA window is 0x20-0x3E. The MMIO registry
+  (scripts/io_regs.json -> mmio_table.inc, Step 03) already covered all 12 entries (2-byte W for PA-PD, 4-byte
+  W for X/Y; byte-wise writes land in the raw storage the PPU reads via io16/io32 halves).
+- **Math (GBATEK):** screen pixel (x, line y): source = ((BGx + x*PA + y*PB) >> 8, (BGy + x*PC + y*PD) >> 8),
+  Q8.8 fixed point, arithmetic shift = floor. Internal-register model per GBATEK: reference latched at VBlank,
+  incremented by (dmx,dmy) per scanline -> line origin = ref + line*(PB,PD). Deviation: mid-frame reference
+  writes are not latched per-scanline (plan Step-07 note wants the PPU a pure function of regs+line).
+- **Map/tiles (GBATEK):** rot/scal map = 1 byte per 8x8 tile (0-255, no flip attributes), size from BGCNT
+  bits 14-15: 16x16..128x128 tiles (128x128..1024x1024 px, map 0x100..0x4000 B). Color depth: GBATEK states
+  rot/scal is ALWAYS 256 colours / 1 palette -> 8bpp tiles (64 B), palette = whole 512-byte BG palette RAM
+  (pal16(idx*2)); BGCNT bit 7 ignored for affine (deviation documented). Overflow: BGCNT bit 13 = 1 -> source
+  coords wrap modulo map size (power-of-two AND); = 0 -> out-of-range pixels transparent (backdrop).
+- **Routing (ppu.cpp renderLine):** mode 0 = BG0-3 text (DISPCNT bits 8-11); mode 1 = BG0/BG1 text + BG2 affine;
+  mode 2 = BG2+BG3 affine. renderAffineBg self-gates on its DISPCNT bit, merges by BGCNT priority (equal ->
+  lower BG wins, scanned first), honours window masks + BLDCNT/BLDY brightness like renderTextBg.
+- **Tests:** tests/ppu_test.cpp test_affine() +22 checks (88 total): 2x scale pixel-exact, 45-degree rotation,
+  wrap-on vs wrap-off transparency, mode-1 BG2 enable, per-scanline reference increment. Expected values derived
+  from an independent Python reference model of the GBATEK formula (no tautology).
+- **ROM:** tests/roms/affine.gba + tests/asm/gen_affine_test.py (keystone; immediates validated against the
+  ARM 8-bit-rotated-even rule with the winfx validator's precedence bug fixed). Animation verified: frame 10 vs
+  11 differ in 38400/38400 px (odd shift inverts the 2-px stripe phase); PNG shows rotated red stripes over
+  2x green stripes over black. Golden tests/golden/affine.{png,trace.log,wav} recorded; suite green,
+  previous goldens byte-identical.
+
 ## Facts
 - Correct GBA map: EWRAM 0x02000000 (256K), IWRAM 0x03000000 (32K), IO 0x04000000, Palette 0x05000000,
   VRAM 0x06000000, OAM 0x07000000, ROM 0x08000000.
@@ -283,12 +275,10 @@ remaining blocker is the loader state machine, not audio.
   they mismatch the deadbeef EWRAM-selftest trace lines (false "stale golden" alarm, 2026-12-12).
 
 ## Next (Step 07 remainder -> Step 08+)
-- Step 07 windows + colour effects — DONE (this commit). Remaining Step-07 scope still open per plan:
-  affine BGs (BG2/BG3 rotation+scale, matrix regs 0x1000-0x101F), mid-frame display switching / HBlank-IRQ
-  tricks, and OBJ-window interplay polish. These are larger and can be a follow-up commit.
-- SpongeBob commercial title — STILL BLOCKED (loading/audio state machine); revisit at Step 13 (BIOS) or
-  via deep RE of the cart loader. The APU sound-window fix got audio flowing but the title transition is
-  gated on the loader, not the APU.
-- Recommendation: continue Step 07 (affine BGs) or move to Step 08 (timers were already pulled forward in
-  Step 06) / Step 09 (interrupts) per plan order. Keep checkpointing WORKSTATE / PROJECT_KNOWLEDGE.
-
+- Step 07 affine BGs — DONE (this commit). Remaining Step-07 scope still open per plan: affine OBJs (rot/scal,
+  OAM attr0 bit 8 — currently skipped), mid-frame DISPCNT switching / page-flipping (Mode 3/4/5 double
+  buffering), window IRQ (DISPCNT bit 16 / LYC-style), mosaic. These are follow-up commits.
+- SpongeBob commercial title — STILL BLOCKED (loading/audio state machine); revisit at Step 13 (compat/perf;
+  note: the plan says "No BIOS dependency", so NOT a BIOS issue) or via deep RE of the cart loader.
+- Recommendation: move to Step 08 (timers — partially pulled forward in Step 06) / Step 09 (DMA/interrupts
+  polish) per plan order, or finish the Step-07 remainder (affine OBJs) first. Keep checkpointing.
