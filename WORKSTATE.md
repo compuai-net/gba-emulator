@@ -562,3 +562,11 @@ the loading state machine, the known Step 10b/13 blocker).
   0 failures, all goldens byte-identical (bench changes are additive).
 - **Plan status:** Steps 01–13 complete. Step 14 (GUI/SDL2) is the last one —
   and explicitly needs a display/SDL2, which this headless VM cannot run.
+
+## QEMU-Testlabor (Hilfsumgebung fuer Schritt 14)
+Laeuft ausserhalb des Repos unter `/workspace/qemu-lab/`: Alpine-3.25-Minimalgaest
+(eigenes Initramfs aus echten CDN-Paketen: musl+busybox+baselayout, ~0.9 MB) bootet
+in ~2 s (TCG) mit Root-Shell auf der seriellen Konsole; Steuerung ueber `lab.sh`
+(start/stop/status/sh/rebuild). Einschraenkung: kein Gast-Netzwerk (Treiber nur als
+Module im virt-Kernel) -> Appliance-Pattern: auf dem Host bauen, in rootfs/ einbetten,
+`lab.sh rebuild`. Verifiziert 2026-12-12 (Boot, Shell, Befehls-Injection, Restart).
