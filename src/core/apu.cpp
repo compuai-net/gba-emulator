@@ -46,7 +46,17 @@ void Apu::onWrite(uint32_t a, uint32_t val, uint8_t size) {
 
     switch (a) {
         case kSndCntL: sndCntL_ = (uint16_t)val; break;
-        case kSndCntH: sndCntH_ = (uint16_t)val; break;
+        case kSndCntH: {
+            // GBATEK bits 11/15 (W?): FIFO A/B reset pulses.  Modelled as
+            // RISING-EDGE (0->1) resets: games may hold the bit high (SpongeBob
+            // writes SOUNDCNT_H=0xda06 once, keeping bits 11+15 set); a
+            // level-triggered reset would then block the FIFO forever.
+            const uint16_t nv = (uint16_t)val;
+            if ((nv & 0x0800u) && !(sndCntH_ & 0x0800u)) fifoA_.reset();
+            if ((nv & 0x8000u) && !(sndCntH_ & 0x8000u)) fifoB_.reset();
+            sndCntH_ = nv;
+            break;
+        }
         case kSndCntX: setSndCntX((uint16_t)val); break;
         case kSndBias: sndBias_ = (uint16_t)val; break;
         default:
@@ -94,9 +104,23 @@ uint32_t Apu::fifoLevel(int which) const {
     return which == 0 ? fifoA_.level() : fifoB_.level();
 }
 
+// Step 09 fix (potential bug found via SpongeBob trace analysis): the DMA
+// sound refill request must only consider the FIFOs the game actually enabled
+// in SOUNDCNT_H (GBATEK: bit 8/9 = DMA A enable RIGHT/LEFT, bit 12/13 = DMA B
+// enable RIGHT/LEFT).  The old unconditional OR of both levels kept
+// fifoLow() permanently true for any game streaming only ONE FIFO (the other
+// never gets fed -> level 0 forever), so triggerSpecial() re-fired the sound
+// channel on EVERY run-loop iteration: unpaced refills, drop-while-full
+// pushes, and -- with IRQ-on-end -- an IF storm of DMA interrupts.
+// SpongeBob enables A-LEFT + B-RIGHT (SOUNDCNT_H=0xda06), so both FIFOs stay
+// considered there (verified: no regression, FIFO writes unchanged).
 bool Apu::fifoLow() const {
     if (!masterEn_) return false;
-    return fifoA_.level() < kFifoRefill || fifoB_.level() < kFifoRefill;
+    const bool dmaA = (sndCntH_ & 0x0300u) != 0u;   // bits 8/9
+    const bool dmaB = (sndCntH_ & 0x3000u) != 0u;   // bits 12/13
+    if (dmaA && fifoA_.level() < kFifoRefill) return true;
+    if (dmaB && fifoB_.level() < kFifoRefill) return true;
+    return false;
 }
 
 } // namespace gba

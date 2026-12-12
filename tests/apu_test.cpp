@@ -59,11 +59,54 @@ static void test_control_reg_echo() {
 static void test_fifo_push_level() {
     Harness h;
     h.bus.write16(CNT_X, 0x0080, 0);
+    h.bus.write16(CNT_H, 0x0200, 0);   // bit 9 = DMA A enable LEFT (Step 09 fix)
     h.bus.write16(FIFO_A, 1000, 0);
     h.bus.write16(FIFO_A, -1000, 0);
     CHECK(h.apu.fifoLevel(0) == 2, "FIFO A level=2 after two pushes");
     CHECK(h.apu.fifoLevel(1) == 0, "FIFO B level=0");
-    CHECK(h.apu.fifoLow(), "FIFO low at level 2 (< 8)");
+    CHECK(h.apu.fifoLow(), "FIFO low at level 2 (< 8), DMA A enabled");
+}
+
+// Step 09 fix: fifoLow() must only consider the FIFOs whose SOUNDCNT_H
+// DMA-enable bits are set.  A game streaming only FIFO A must not have
+// triggerSpecial() re-fired every run-loop iteration because the never-fed
+// FIFO B reads level 0 forever.
+static void test_fifo_low_gating() {
+    Harness h;
+    h.bus.write16(CNT_X, 0x0080, 0);           // master on
+    for (int i = 0; i < 16; i++) h.bus.write16(FIFO_B, 100 + i, 0);  // B full
+    CHECK(!h.apu.fifoLow(), "no DMA-enable bits: fifoLow false (empty A ignored)");
+    h.bus.write16(CNT_H, 0x0200, 0);           // bit 9 = DMA A enable LEFT
+    CHECK(h.apu.fifoLow(), "A enabled + A empty -> low (B full irrelevant)");
+    h.bus.write16(CNT_H, 0x1000, 0);           // bit 12 = DMA B enable RIGHT
+    CHECK(!h.apu.fifoLow(), "B enabled + B full -> not low (A empty irrelevant)");
+    h.bus.write16(CNT_H, 0x0100, 0);           // bit 8 = DMA A enable RIGHT
+    CHECK(h.apu.fifoLow(), "A-RIGHT enable also counts");
+    h.bus.write16(CNT_H, 0x2000, 0);           // bit 13 = DMA B enable LEFT
+    CHECK(!h.apu.fifoLow(), "B-LEFT enable also counts (B still full)");
+    h.bus.write16(CNT_H, 0x0000, 0);
+    CHECK(!h.apu.fifoLow(), "enable bits cleared: fifoLow false again");
+}
+
+// GBATEK SOUNDCNT_H bits 11/15 (W?): FIFO A/B reset -- modelled as rising-edge
+// pulses so a game holding the bit high (SpongeBob: 0xda06) does not block
+// the FIFO forever.
+static void test_sndcnth_fifo_reset_pulse() {
+    Harness h;
+    h.bus.write16(CNT_X, 0x0080, 0);
+    h.bus.write16(CNT_H, 0x0800, 0);           // bit 11 rising edge (A empty)
+    h.bus.write16(FIFO_A, 111, 0);
+    h.bus.write16(FIFO_A, 222, 0);
+    CHECK(h.apu.fifoLevel(0) == 2, "pushed 2 samples into A");
+    h.bus.write16(CNT_H, 0x0000, 0);           // bit falls
+    h.bus.write16(CNT_H, 0x0800, 0);           // rising edge -> reset A
+    CHECK(h.apu.fifoLevel(0) == 0, "bit-11 rising edge resets FIFO A");
+    h.bus.write16(FIFO_A, 333, 0);
+    h.bus.write16(CNT_H, 0x0800, 0);           // same value: NO edge
+    CHECK(h.apu.fifoLevel(0) == 1, "bit held high: no repeated reset");
+    h.bus.write16(FIFO_B, 444, 0);
+    h.bus.write16(CNT_H, 0x8000, 0);           // bit 15 rising edge -> reset B
+    CHECK(h.apu.fifoLevel(1) == 0, "bit-15 rising edge resets FIFO B");
 }
 
 static void test_playback_and_consume() {
@@ -134,6 +177,8 @@ int main() {
     test_master_off_silence();
     test_control_reg_echo();
     test_fifo_push_level();
+    test_fifo_low_gating();
+    test_sndcnth_fifo_reset_pulse();
     test_playback_and_consume();
     test_fifo_ab_mix();
     test_master_off_resets_fifo();

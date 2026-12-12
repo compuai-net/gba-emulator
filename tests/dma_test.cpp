@@ -27,6 +27,7 @@ static const uint16_t H_REPEAT  = 0x0200;
 static const uint16_t H_32BIT   = 0x0400;
 static const uint16_t H_T_VBLANK= 0x1000;  // timing bits 12-13 = 01
 static const uint16_t H_T_HBLANK= 0x2000;  // timing = 10
+static const uint16_t H_T_SPECIAL= 0x3000;  // timing = 11 (sound FIFO)
 static const uint16_t H_IRQ     = 0x4000;
 static const uint16_t H_ENABLE  = 0x8000;
 
@@ -148,6 +149,47 @@ static void test_addr_modes() {
     CHECK(bus.read32(0x03007000u, 0) == 0x88880001u, "src-decrement + fixed dest");
 }
 
+// Step 09: special (sound-FIFO) timing -- queued, NOT run by VBlank/HBlank
+// signals, run by triggerSpecial() (the run loop calls it when the APU FIFO
+// drops below the refill threshold).
+static void test_special_timing() {
+    Bus bus;
+    for (int i = 0; i < 4; i++) bus.write32(0x02000000u + 4u * i, 0x99990000u + i, 0);
+    arm(bus, 0x02000000u, 0x03007100u, 4, H_ENABLE | H_32BIT | H_T_SPECIAL);
+    CHECK(bus.dma().channel(3).timing() == 3, "timing bits 12-13 decode to 3 (special)");
+    CHECK(bus.dma().channel(3).queued, "special-timed: queued");
+    bus.dma().signalVBlank();
+    CHECK(bus.dma().channel(3).queued, "VBlank signal leaves special channel queued");
+    bus.dma().signalHBlank();
+    CHECK(bus.dma().channel(3).queued, "HBlank signal leaves special channel queued");
+    bus.dma().triggerSpecial();
+    CHECK(bus.read32(0x03007100u, 0) == 0x99990000u, "triggerSpecial runs sound DMA");
+    CHECK(!bus.dma().channel(3).queued, "special run de-queues (no repeat)");
+}
+
+// The EXACT sound-DMA control word from SpongeBob's trace (DMA1->FIFO_A and
+// DMA2->FIFO_B, re-armed every frame): CNT_H=0xb640 = enable(15) + special
+// timing(12-13=11) + repeat(9) + 32-bit(10) + src-increment(7-8=0) +
+// dest-FIXED(5-6=2) -> every unit writes to the same FIFO port.
+static void test_special_repeat_fixed_port() {
+    Bus bus;
+    for (int i = 0; i < 4; i++) bus.write32(0x02000000u + 4u * i, 0xAAAA0000u + i, 0);
+    const uint16_t cntH = H_ENABLE | H_REPEAT | H_32BIT | H_T_SPECIAL | (uint16_t)(2 << 5);
+    CHECK(cntH == 0xB640u, "control word matches SpongeBob's observed 0xb640");
+    arm(bus, 0x02000000u, 0x03007200u, 4, cntH);
+    bus.dma().triggerSpecial();
+    // dest fixed: every unit writes to the SAME port address; the last unit
+    // wins (a real FIFO accumulates via push -- IWRAM cannot).
+    CHECK(bus.read32(0x03007200u, 0) == 0xAAAA0003u, "dest fixed: port gets last unit");
+    CHECK(bus.dma().channel(3).enabled(), "repeat: enable stays set");
+    CHECK(bus.dma().channel(3).queued, "repeat: re-armed for next trigger");
+    // dest-FIXED: the value landing on the port is the LAST unit read
+    // (src + 3*4), so change that word to prove the re-run picked up fresh data.
+    bus.write32(0x02000000u + 12u, 0xBBBB0003u, 0);
+    bus.dma().triggerSpecial();
+    CHECK(bus.read32(0x03007200u, 0) == 0xBBBB0003u, "repeat: re-runs on next trigger");
+}
+
 int main() {
     test_immediate_32();
     test_spongebob_straddle();
@@ -157,6 +199,8 @@ int main() {
     test_repeat();
     test_irq_on_end();
     test_addr_modes();
+    test_special_timing();
+    test_special_repeat_fixed_port();
     std::printf("dma_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures != 0;
 }

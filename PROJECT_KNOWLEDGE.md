@@ -415,3 +415,24 @@ phase (stripe period 2 px: shifts 10 and 20 px are both even) — compare odd/ev
   use computed-address `[r2]`. No `.fill` directive. Word loads/stores take full 12-bit offsets.
 - **/tmp is a 256 MB tmpfs** -- a runaway trace can fill it and make mkstemp-based test traces write
   0 bytes (silent 13-failure cascade in mmio_test). Keep big traces in /workspace/.tmp.
+
+### Step 09 — DMA + interrupt integration (DONE, verified 2026-12-12)
+- **DMA special (sound-FIFO) timing:** CNT_H bits 12-13 = 11 -> channel QUEUES on arm;
+  VBlank/HBlank signals do NOT run it; the run loop calls triggerSpecial() when the APU
+  FIFO drops below the refill threshold (fifoLow() && master on). Repeat bit (9) keeps
+  the channel armed for the next trigger; otherwise it de-queues after one run.
+- **SpongeBob sound-DMA control word 0xB640** (DMA1->FIFO_A, DMA2->FIFO_B, re-armed every
+  frame): enable(15) + special timing(12-13=11) + repeat(9) + 32-bit(10) + dest-FIXED(5-6=2)
+  -> every unit writes the same FIFO port. Pinned by dma_test test_special_repeat_fixed_port.
+- **fifoLow() gating (apu.cpp):** only FIFOs with SOUNDCNT_H DMA-enable bits set (A: 8/9,
+  B: 12/13) count toward "needs refill". Prevents triggerSpecial() re-fire storms when a
+  game feeds only one FIFO (the other reads level 0 forever).
+- **SOUNDCNT_H bits 11/15 FIFO reset = rising-edge pulse:** holding the bit high (SpongeBob
+  writes SOUNDCNT_H=0xda06) must NOT block the FIFO forever; only the 0->1 edge resets.
+- **dma3stream.gba homebrew:** Mode-3 HBlank-timed line streaming (boot immediate arm +
+  per-line HBlank re-arm + VBlank row reset); rainbow-checker image; golden
+  dma3stream.{png,trace.log,wav}. Cadence pinned: 160 HBlank + 1 VBlank IRQ/frame,
+  159 CNT_H0 re-arms/frame (line 159 not re-armed by design), 1:1 IF clear per dispatch.
+- **Trace-grep gotcha:** IF-clear counts must anchor on `MMIO W addr=0x4000202 ... val=0xN `;
+  an unanchored `val=0xN ` also matches MMIO R lines (1600 reads got double-counted as
+  3200 "clears" — chased a phantom bug until the accounting was redone with MMIO W/R split).

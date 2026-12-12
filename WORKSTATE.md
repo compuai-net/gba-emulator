@@ -305,13 +305,50 @@ remaining blocker is the loader state machine, not audio.
   (100% full) -> mkstemp-created trace files wrote 0 bytes -> 13 spurious mmio_test failures. Cleaned;
   keep large trace artefacts in /workspace/.tmp.
 
-## Next (Step 09 -> Step 10 channels -> 11-14)
-- Step 08 — DONE (this commit).
-- Step 09 (DMA + interrupt integration): dma_test covers 20 checks incl. special-timing (sound FIFO)
-  via the APU integration; remaining acceptance items: HBlank/VBlank IRQ cadence test (PPU signals
-  per-line/per-frame -- pin counts+periods in ppu_test or a ROM), DMA-driven Mode-3 streaming homebrew.
-- Step 10 remainder: APU channel 1-4 synthesis (currently FIFO + direct-sound playback only).
-- Step 11 (cart saves), 12 (savestates), 13 (compat/perf incl. SpongeBob title), 14 (GUI/SDL2).
-- Step-07 remainder still open per plan: affine OBJs (rot/scal), mid-frame DISPCNT switching,
-  window IRQ, mosaic. Follow-up commits.
-- SpongeBob commercial title — STILL BLOCKED (loading/audio state machine); Step 13 / deep RE.
+### Step 09 — DMA + interrupt integration (DONE, verified 2026-12-12)
+All three plan acceptance items are closed:
+- **(a) DMA-driven Mode-3 streaming homebrew:** tests/roms/dma3stream.gba
+  (tests/asm/gen_dma3stream_test.py, keystone): 240x160 Mode-3 bitmap streamed line by
+  line with HBlank-timed DMA — boot arms row 0 with an IMMEDIATE 32-bit DMA (120 words),
+  then every visible-line HBlank IRQ re-arms DMA0 (HBlank timing, dest-increment) for the
+  next row; the VBlank IRQ resets the row counter. Image = rainbow checker
+  r=(x>>3), g=(y>>3), b=((x>>4)^(y>>4)) so every DMA'd 32-bit word (2 px) is visible.
+  PPU runs HBlank-timed DMA in beginHBlank BEFORE renderLine -> one line of latency,
+  exactly like real games. PNG verified visually: complete image, no corruption/tears.
+- **(b) HBlank/VBlank IRQ cadence:** 10-frame MMIO trace pins the contract —
+  1600 HBlank + 10 VBlank handler entries (160+1 per frame), IF clears 1:1 with entries
+  (1600x val=0x2 @pc=0x801311c, 10x val=0x1 @pc=0x8013144), CNT_H0 = 1x 0x8400 (boot)
+  + 1590x 0xa400 (159 re-arms/frame; the last visible line 159 is intentionally not
+  re-armed). No storms, no lost/double IRQs. GOTCHA: counting "IF clears" must anchor on
+  `MMIO W` — a bare `val=0x2 ` grep also matches MMIO R lines (reads+writes double-count).
+- **(c) APU-FIFO-style repeated DMA (sound-FIFO special timing):** dma_tests 20 -> 31:
+  special timing (bits 12-13 = 11) queues on arm, is NOT run by signalVBlank/signalHBlank,
+  runs via triggerSpecial(), de-queues unless repeat; SpongeBob's EXACT control word
+  0xB640 (enable+special+repeat+32-bit+dest-FIXED -> FIFO port) verified: dest-fixed port
+  receives the last unit, repeat re-arms and re-runs with fresh source data.
+- **APU Step-09 glue fixes (apu.cpp/apu.hpp + apu_tests 37 checks):**
+  (1) fifoLow() now only considers FIFOs whose SOUNDCNT_H DMA-enable bit is set
+  (A: bits 8/9, B: bits 12/13) — a game streaming only FIFO A no longer has triggerSpecial()
+  re-fired every run-loop iteration because the never-fed FIFO B reads level 0 forever.
+  (2) SOUNDCNT_H bits 11/15 (FIFO A/B reset) modelled as RISING-EDGE pulses — SpongeBob
+  holds the bits high (0xda06); a level-model would block the FIFO forever.
+- **Suite:** run-tests.sh EXIT=0 — unit 89/89, PPU 88/88, DMA 31/31, APU 37/37, ARM+Thumb
+  goldens OK; RECORD=1 re-record produced ONLY the new dma3stream.{png,trace.log,wav}
+  goldens (all pre-existing goldens byte-identical -> the APU/DMA changes altered no ROM
+  output). dma3stream WAV is silent BY DESIGN (pure video DMA test; audio covered by the
+  unit tests per the plan note "stub target OK until Step 10").
+- .gitignore: added __pycache__/ (tests/asm bytecode).
+
+## Next (Step 10 channels -> 11-14)
+- Step 09 — DONE (this commit).
+- Step 10 remainder: APU channel 1-4 synthesis (CH0/CH1 direct sound: volume envelope,
+  frequency sweep, duty, length timer; CH2 8-bit wave RAM 16 banks; CH3 noise LFSR;
+  mixer -> 48 kHz; FIFO half-empty IRQs). Acceptance: sound test ROMs -> golden WAV+md5,
+  real-game music recognizable, no FIFO deadlock in repeated-DMA music loops (stress ROM).
+  FIFO reset/trigger machinery + dma3stream integration already landed via Step 09.
+- Step 11 (cart saves), 12 (savestates), 13 (compat/perf incl. SpongeBob title),
+  14 (GUI/SDL2).
+- Step-07 remainder still open per plan: affine OBJs (rot/scal), mid-frame DISPCNT
+  switching, window IRQ, mosaic. Follow-up commits.
+- SpongeBob commercial title — STILL BLOCKED (loading/audio state machine); needs the
+  Step-10 channel synthesis + audio feed to progress; Step 13 / deep RE as fallback.

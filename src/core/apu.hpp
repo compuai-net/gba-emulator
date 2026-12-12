@@ -75,6 +75,8 @@ public:
     int16_t sampleTick();
 
     // FIFO levels (0=A, 1=B) + the "needs refill" hint for the DMA trigger.
+    // fifoLow() only considers FIFOs whose SOUNDCNT_H DMA-enable bit is set
+    // (A: bits 8/9, B: bits 12/13) -- Step 09 fix, see apu.cpp.
     uint32_t fifoLevel(int which) const;
     bool fifoLow() const;
 
