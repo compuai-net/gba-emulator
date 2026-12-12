@@ -627,3 +627,26 @@ All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
   100 vs 200) interleave with the stdout progress lines and look like round-trip failures — they are
   expected (the screen scrolls). The round-trip check itself (fbRef vs fbB) printed nothing and passed.
   Also: a piped `| sed` masks the test's exit code ($? is sed's), so verify rc without a trailing pipe.
+
+## Step 13 — Compatibility & Performance (2026-12-12)
+
+- **Perf model:** the interpreter dominates (ablation: CPU 70–74 %, PPU 13–18 %,
+  Timers 10–11 %, Audio 5–7 % wall). Per-instruction MMIO polls (IME sync +
+  IE/IF in pollIrq) are cheap array lookups behind Bus::read16 routing; the
+  dma_.drain() 4-channel scan runs on every Bus read.
+- **Measured (Release -O2, 3600-frame sweep):** 2.66–4.53 ms/frame for the 12
+  homebrew ROMs (3.7–6.3× real GBA speed), SpongeBob 8.63 ms (1.94×). Debug
+  -O0 is ~3.7× slower — perf runs must use build-rel (scripts/compat-run.sh).
+- **Toolchain facts:** gprof present but unusable (Alpine musl has no gcrt1.o,
+  `-pg` link fails); ablation builds with `GBA_NO_*` gates were the profiling
+  method instead. cmake needs `-G Ninja` explicitly (default Makefiles broke
+  the earlier build-rel attempt) and a full source tree (tests/ referenced by
+  CMakeLists).
+- **Deliberate non-change:** decode-cache/computed-goto dispatch refactor NOT
+  done — acceptance target met with margin, golden-regression risk outweighs it.
+- **Compatibility truth:** only ONE commercial ROM exists in this environment
+  (SpongeBob, still loading-state). The plan's 10–20-title commercial list is
+  unverifiable here; docs/compatibility.md documents the homebrew surface as
+  the shipped compatibility evidence and marks the commercial tail unverified.
+- **Step 14 (GUI/SDL2) cannot run in this headless VM** — it would need SDL2 +
+  a display; building it headless is possible but not testable.

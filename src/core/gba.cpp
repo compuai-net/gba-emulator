@@ -7,6 +7,7 @@
 #include "audio.hpp"
 #include "apu.hpp"    // Step 10: APU (sound FIFO + direct-sound playback)
 #include "savestate.hpp"  // Step 12: versioned savestates
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -160,6 +161,8 @@ int gba_run(const Config& cfg, Result& res) {
     uint64_t budget = baseCycles + (cfg.maxCycles
                     ? cfg.maxCycles
                     : (uint64_t)cfg.frames * Ppu::kFrameCycles);
+    // Step 13: wall-clock timing of the emulation loop (bench/compat runs).
+    const auto tStart = std::chrono::steady_clock::now();
     while (cpu.cycles < budget) {
         uint32_t c = cpu.step();
         if (c == 0) break;               // defensive: never spin forever
@@ -189,6 +192,8 @@ int gba_run(const Config& cfg, Result& res) {
         // channels when the APU FIFO drops below the refill threshold.
         if (apu.fifoLow()) bus.dma().triggerSpecial();
     }
+    res.realSeconds = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - tStart).count();
     res.cycles = cpu.cycles;
     res.frames = res.cycles / (uint64_t)Ppu::kFrameCycles;
 

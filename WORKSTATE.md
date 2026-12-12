@@ -537,3 +537,28 @@ the loading state machine, the known Step 10b/13 blocker).
   default-inactive: baseCycles=0, no save/load unless the new flags are set).
 - **Step 12 acceptance: COMPLETE** — round-trip byte-identical; versioned; wrong-version fails loudly.
 - **Next:** Step 13 (compatibility/perf pass; SpongeBob title still blocked — loading-state).
+
+## Step 13 — Compatibility & Performance Pass (done, verified, committed)
+- **Perf instrumentation:** `Config.bench` / `Result.realSeconds` + CLI `--bench`
+  (wall time, ms/frame, speedup vs. the 16.78 MHz real GBA, WARN over 16.6 ms).
+  `scripts/compat-run.sh` sweeps every `tests/roms/*.gba` (+ optional commercial
+  ROM via $1) for 3600 frames with bench+PNG+sav into `build/compat/`.
+- **Baseline:** Debug 12.95 ms/frame (scroll) vs Release (-O2, `build-rel/`) 3.47.
+  60 s sweep (Release): ALL 13 titles rc=0, 2.66–8.63 ms/frame — budget 16.6 ms
+  met with ≥1.9× margin (SpongeBob 8 MiB: 8.63 ms, 1.94× real speed).
+- **Profiling:** gprof unusable here (musl lacks gcrt1.o) → ablation variants
+  (GBA_NO_PPU/GBA_NO_TIMERS/GBA_NO_AUDIO gates in a scratch copy): CPU 70–74 %,
+  PPU 13–18 %, Timers 10–11 %, Audio 5–7 %. **Decision:** no decode-cache
+  refactor — target met with margin, golden-regression risk not worth it
+  (documented in docs/compatibility.md).
+- **Compatibility:** 12/12 homebrew ROMs 60 s clean (video+audio spot-checked:
+  scroll animates at frame 3600, psg WAV 93.8 % non-zero peak 10922,
+  fifo_stress black = by design, matches golden). SpongeBob still loading-state
+  (mauve + partial shapes, no title) — known Step 06-era blocker.
+- **Honest limitation:** the plan's curated 10–20 commercial-title list is NOT
+  verifiable in this VM (one commercial ROM available). Commercial long tail =
+  unverified; homebrew list = the reproducible compatibility surface.
+- **Regression:** `run-tests.sh` RC=0 — unit 89+88+45+15155+96+11 checks,
+  0 failures, all goldens byte-identical (bench changes are additive).
+- **Plan status:** Steps 01–13 complete. Step 14 (GUI/SDL2) is the last one —
+  and explicitly needs a display/SDL2, which this headless VM cannot run.

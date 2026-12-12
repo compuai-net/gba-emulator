@@ -1,0 +1,75 @@
+# Step 13 — Compatibility & Performance Report
+
+Date: 2026-12-12 · Build: Release (-O2, `build-rel/`) · Method: `scripts/compat-run.sh`
+(3600 frames ≈ 60.3 s @ 59.73 Hz per title, `--bench` wall-clock timing).
+
+## Performance (acceptance: avg frame time ≤ 16.6 ms)
+
+| Title | rc | ms/frame | speedup vs. real GBA |
+|---|---|---|---|
+| dummy | 0 | 2.66 | 6.28× |
+| mode3 | 0 | 2.72 | 6.16× |
+| winfx | 0 | 2.77 | 6.04× |
+| fifo_stress | 0 | 2.79 | 6.00× |
+| cart_sram | 0 | 2.70 | 6.19× |
+| cart_flash | 0 | 2.71 | 6.17× |
+| cart_eeprom | 0 | 2.70 | 6.21× |
+| psg | 0 | 2.69 | 6.22× |
+| scroll | 0 | 3.34 | 5.01× |
+| affine | 0 | 3.35 | 4.99× |
+| timerscroll | 0 | 4.42 | 3.79× |
+| dma3stream | 0 | 4.53 | 3.70× |
+| **SpongeBob (commercial, 8 MiB)** | 0 | **8.63** | **1.94×** |
+
+All titles run below the 16.6 ms budget with ≥ 1.9× margin. Debug (-O0) is
+~3.7× slower (scroll: 12.95 ms/frame) — use the Release build for perf runs;
+`scripts/compat-run.sh` defaults to `build-rel/gba_cli` (override via `BIN=`).
+
+### Profiling (ablation, 600 frames, wall-time deltas)
+
+gprof is unavailable on this musl toolchain (no gcrt1.o), so per-component cost
+was attributed by building variants with the peripheral work gated out
+(`GBA_NO_PPU` / `GBA_NO_TIMERS` / `GBA_NO_AUDIO` in a scratch copy):
+
+| Component | scroll.gba | dma3stream.gba |
+|---|---|---|
+| CPU (dispatch + per-instruction MMIO polls) | 74 % | 70 % |
+| PPU | 13 % | 18 % |
+| Timers | 11 % | 10 % |
+| Audio (ring push + fifoLow/triggerSpecial) | 7 % | 5 % |
+
+The interpreter dominates. The remaining MMIO poll reads (IME sync, IE/IF in
+`pollIrq`) are already plain array lookups (`covered_`/`regs_`) behind the
+generic `Bus::read16` routing.
+
+**Decision:** the decode-cache / computed-goto refactor named in the plan was
+NOT undertaken: the acceptance target (full speed) is met with 1.9–6.3×
+margin, and a dispatch refactor carries real golden-regression risk against
+the 15k-check suite for no user-visible gain. Revisit only if a future title
+exposes a > 16.6 ms frame.
+
+## Compatibility
+
+- **Homebrew list (repo-owned, reproducible):** all 12 `tests/roms/*.gba` run
+  60 s clean (rc=0), video sane (scroll animates at frame 3600; fifo_stress is
+  black by design — audio-only, identical to its golden) and audio sane
+  (psg 60 s WAV: 93.8 % non-zero, peak 10922 = full-scale PSG mix).
+- **Commercial test ROM (external, never in the repo):** SpongeBob SquarePants
+  — Battle for Bikini Bottom boots, executes and renders (mauve backdrop +
+  partial shapes) but stays in its **loading state** after 60 s: no title
+  screen. Known blocker carried since Step 06; the SWI/LR and IRQ-storm fixes
+  got it from "100 % white" to "renders partial graphics". Diagnosing the
+  loading state needs MMIO-trace diffing against a working reference
+  (mGBA) — out of scope for this VM (no commercial ROM library, no reference
+  emulator available here).
+- **Plan's curated 10–20 commercial-title list: NOT VERIFIABLE in this VM.**
+  Only one commercial ROM is available. The commercial compatibility long
+  tail therefore stays **unverified/unshipped**; the homebrew list above is
+  the reproducible compatibility surface of this repo.
+
+## Regression gate
+
+`bash scripts/run-tests.sh` → RC=0 after the Step 13 changes: unit
+89+88+45+15155+96+11 checks 0 failures, all ROM goldens byte-identical
+(the `--bench`/timing changes are additive: `Result.realSeconds`, no run-loop
+semantics change).

@@ -29,7 +29,8 @@ static void usage() {
         "eeprom8k/none (default auto)\n"
         "      --sav-size <N>    force backing-store size in bytes (e.g. 128K flash)\n"
         "      --save-state <p>  write the full machine state to <p> after the run [Step 12]\n"
-        "      --load-state <p>  load machine state from <p> at boot, then run --frames more\n");
+        "      --load-state <p>  load machine state from <p> at boot, then run --frames more\n"
+        "      --bench           print wall-clock speed vs. real GBA (Step 13 perf)\n");
 }
 
 // RGB555 (GBA framebuffer/palette word) -> RGB888 triple.
@@ -90,6 +91,7 @@ int main(int argc, char** argv) {
         else if (a == "--sav-size")   { cfg.savSize = (uint32_t)std::stoul(need("--sav-size")); }
         else if (a == "--save-state") { cfg.saveStatePath = need("--save-state"); }
         else if (a == "--load-state") { cfg.loadStatePath = need("--load-state"); }
+        else if (a == "--bench")      { cfg.bench = true; }
         else { std::fprintf(stderr, "error: unknown option '%s'\n", a.c_str()); usage(); return 2; }
     }
     if (!haveRom) { std::fprintf(stderr, "error: --rom is required\n"); usage(); return 2; }
@@ -120,5 +122,16 @@ int main(int argc, char** argv) {
         std::printf(", save=%s%s", res.saveMedia.c_str(),
                     res.saveWritten ? " (written)" : "");
     std::printf("\n");
+    // Step 13: performance bench. The GBA master clock is 16.78 MHz and a
+    // frame is 280,896 cycles (16.74 ms), so speedup = emulated-seconds / wall.
+    if (cfg.bench && res.realSeconds > 0) {
+        const double gbaSeconds = (double)res.cycles / 16780000.0;
+        const double speedup = gbaSeconds / res.realSeconds;
+        const double msPerFrame = res.frames ? (res.realSeconds * 1000.0 / (double)res.frames) : 0;
+        std::printf("bench: %.3f s wall for %llu frames -> %.3f ms/frame, %.2fx real GBA speed\n",
+                    res.realSeconds, (unsigned long long)res.frames, msPerFrame, speedup);
+        if (msPerFrame > 16.6)
+            std::printf("bench: WARN %.3f ms/frame exceeds the 16.6 ms (60 fps) budget\n", msPerFrame);
+    }
     return 0;
 }

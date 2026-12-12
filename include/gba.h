@@ -24,6 +24,8 @@ struct Config {
     // BIOS-less reset) and run --frames MORE frames from that point.
     std::string saveStatePath;
     std::string loadStatePath;
+    // Step 13: --bench prints a wall-clock performance line after the run.
+    bool bench = false;
 };
 
 struct Result {
@@ -34,6 +36,7 @@ struct Result {
     std::vector<int16_t> audio;            // drained audio ring (silence until APU, Step 10)
     std::string saveMedia;                 // Step 11: media name after the run
     bool saveWritten = false;              // Step 11: a .sav was flushed at clean exit
+    double realSeconds = 0;                // Step 13: wall time of the run loop
 };
 
 int gba_run(const Config& cfg, Result& res);   // returns 0 on success
