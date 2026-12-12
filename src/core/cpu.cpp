@@ -13,8 +13,9 @@
 // r[15]-8 (trace-bypassed). Branches / PC writes set an explicit `next`; on
 // exit r[15] = next + 8. PC-reading instructions observe r[15].
 #include "cpu.hpp"
-#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <cstdint>
 
 namespace gba {
 
@@ -129,6 +130,10 @@ uint32_t Cpu::step() {
     if (halted) {
         uint32_t ie   = bus->read16(0x04000200u, r[15], false);
         uint32_t iflg = bus->read16(0x04000202u, r[15], false);
+        static int dbg2 = -1;
+        if (dbg2 < 0) { const char* e = std::getenv("GBA_IRQ_DEBUG"); dbg2 = (e && *e) ? 1 : 0; }
+        if (dbg2) std::fprintf(stderr, "[halt] ie=0x%02x if=0x%02x wake=%d\n",
+                               ie, iflg, (int)((ie & iflg) != 0));
         if ((ie & iflg) == 0) {
             const uint32_t kHaltSlice = 1232;   // one PPU line (Ppu::kLineCycles)
             cycles += kHaltSlice;
@@ -571,7 +576,9 @@ uint32_t Cpu::stepArm() {
                 // encoding of `tst pc, r0` collides bit-identically (UNPREDICTABLE on
                 // real ARM); MRS wins here.  spsr reads not modeled (Step 05).
                 uint32_t rd = (w >> 12) & 0xF;
-                r[rd] = cpsr;
+                // bit22=1 selects SPSR (of the current mode); else CPSR.
+                if ((w >> 22) & 1) r[rd] = spsrBank[bankIdx(mode())];
+                else               r[rd] = cpsr;
                 cost = 1;
             } else if (((w >> 24) & 0xF) == 0x1 && !((w >> 23) & 1) && ((w >> 21) & 1) &&
                        !((w >> 20) & 1) && ((w >> 12) & 0xF) == 0xF && ((w >> 4) & 0xFF) == 0) {
@@ -582,11 +589,23 @@ uint32_t Cpu::stepArm() {
                 // exception returns never restored the CPSR.  spsr writes are
                 // ignored (not modeled).  Field-mask approximation kept from Step 04.
                 uint32_t rm = w & 0xF;
+                // Field-specifier bits[19:16]: bit0=c control, bit1=x extension,
+                // bit2=s status, bit3=f flags.  Correct ARMv4 CPSR masks:
+                //   c -> CPSR[7:0], x -> CPSR[15:8], s -> CPSR[31:24], f -> CPSR[23:16].
                 uint32_t maskField = (w >> 16) & 0xF;
                 uint32_t mask = 0;
-                if (maskField & 1) mask |= 0xF0000000u;           // c (flags) approx
-                if (maskField & 2) mask |= 0x00000030u;           // x (mode/T) approx
-                if (!((w >> 22) & 1)) cpsr = (cpsr & ~mask) | (r[rm] & mask);
+                if (maskField & 1) mask |= 0x000000FFu;   // c: control
+                if (maskField & 2) mask |= 0x0000FF00u;   // x: extension
+                if (maskField & 4) mask |= 0xFF000000u;   // s: status
+                if (maskField & 8) mask |= 0x00FF0000u;   // f: flags
+                uint32_t src = r[rm] & mask;
+                if ((w >> 22) & 1) {
+                    // MSR spsr_*: write the SPSR bank of the current mode.
+                    uint32_t& sp = spsrBank[bankIdx(mode())];
+                    sp = (sp & ~mask) | src;
+                } else {
+                    cpsr = (cpsr & ~mask) | src;
+                }
                 cost = 1;
             } else {
                 // fall through: register data-processing with bits[27:24]==0001
