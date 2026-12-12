@@ -274,11 +274,44 @@ remaining blocker is the loader state machine, not audio.
 - run-tests.sh invokes gba_cli with --dump-ewram; manual trace comparisons MUST include that flag or
   they mismatch the deadbeef EWRAM-selftest trace lines (false "stale golden" alarm, 2026-12-12).
 
-## Next (Step 07 remainder -> Step 08+)
-- Step 07 affine BGs — DONE (this commit). Remaining Step-07 scope still open per plan: affine OBJs (rot/scal,
-  OAM attr0 bit 8 — currently skipped), mid-frame DISPCNT switching / page-flipping (Mode 3/4/5 double
-  buffering), window IRQ (DISPCNT bit 16 / LYC-style), mosaic. These are follow-up commits.
-- SpongeBob commercial title — STILL BLOCKED (loading/audio state machine); revisit at Step 13 (compat/perf;
-  note: the plan says "No BIOS dependency", so NOT a BIOS issue) or via deep RE of the cart loader.
-- Recommendation: move to Step 08 (timers — partially pulled forward in Step 06) / Step 09 (DMA/interrupts
-  polish) per plan order, or finish the Step-07 remainder (affine OBJs) first. Keep checkpointing.
+### Step 08 — Timers: write-while-running + timer-driven scroll ROM (DONE, verified 2026-12-12)
+- **Write-while-running semantics (timers.cpp, GBATEK):** a TMxL write now reloads the counter
+  IMMEDIATELY even while the timer runs (before: only mirrored while stopped). 32-bit and
+  byte-wise write paths both updated. Pinned by 4 new mmio_test checks (89 total): live-counter
+  read, write-while-running reload, resume-from-written-reload, stopped-mirrors-reload.
+- **ROM tests/roms/timerscroll.gba** (tests/asm/gen_timer_scroll_test.py, keystone): Mode-0 COMPUAI
+  marquee (same blob/proven BGCNT 0x280 config as scroll.gba) scrolled by a TIMER0 IRQ instead of
+  VBlank polling. TM0 prescaler F/64 (TM0H=0xC1), reload 0xEEDB -> 4389 ticks x 64 = 280896 cycles
+  = EXACTLY one video frame in this emulator -> frame-locked IRQ cadence, +4 px BG0HOFS per IRQ.
+  IE bit 3 + IME (0x04000208)=1; main spins (`b spin`).
+- **BIOS-shim IRQ contract (the key discovery):** the emulator's fake BIOS (bios_shim.inc, Step 06)
+  maps 0x00000000-0x3FF: vector 0x18 (IRQ) -> `b 0x140`; the 0x140 dispatcher pushes {r0-r3,r12,lr},
+  reads the USER handler pointer from IWRAM **0x03007FFC** (gbadoc contract), sets LR_irq=0x150 and
+  tail-calls it; the handler must return with **`BX lr`** (NOT `subs pc, lr, #4` -- that would re-hit
+  the dispatcher's `ldr r15,[r0]`); the shim then pops and `subs r15, r14, #4` restores CPSR and
+  re-executes the interrupted instruction. First ROM attempt without installing the pointer jumped
+  to 0x00000000 -> 14k-entry IRQ storm of garbage (traced via GBA_TRACE_INSTR; the per-boundary
+  IME-sync reads are NOT traced, so spin loops stay quiet -- 10-frame golden trace is only 123 KB).
+- **ROM init installs the pointer:** `mov r1,#0x03000000; mov r2,#0x7F00; add r1,r1,r2; add r1,r1,#0xFC`
+  -> 0x03007FFC, then `adr r2, irq; str r2, [r1]` (0x03007FFC is not an ARM MOV immediate).
+- **Verification:** 60-frame trace shows BG0HOFS = 0x4,0x8,0xC,... exactly +4/IRQ; 59 IRQs in 60
+  frames (frames 1..59 -- deterministic); 300 frames run twice -> PNG+trace byte-identical (no drift),
+  299 IF-clears, final HOFS 0xAC = (299*4) mod 256. Golden tests/golden/timerscroll.{png,trace.log,wav}
+  recorded at FRAMES=10 (2808960 cycles); full suite SUITE_EXIT=0, all other goldens byte-identical.
+- **Keystone 0.9.2 gotcha:** LDRH/STRH with immediate offsets >= 0x100 are rejected ("Missing CPU
+  feature") -- compute the address with a valid `add` immediate, then `[r2]`. Word accesses and
+  post-indexed halfwords are fine. `.fill` is unsupported; pad via the zero-initialised image.
+- **/tmp hazard:** /tmp is a 256 MB tmpfs. A buggy first ROM run flooded it with a 205 MB trace
+  (100% full) -> mkstemp-created trace files wrote 0 bytes -> 13 spurious mmio_test failures. Cleaned;
+  keep large trace artefacts in /workspace/.tmp.
+
+## Next (Step 09 -> Step 10 channels -> 11-14)
+- Step 08 — DONE (this commit).
+- Step 09 (DMA + interrupt integration): dma_test covers 20 checks incl. special-timing (sound FIFO)
+  via the APU integration; remaining acceptance items: HBlank/VBlank IRQ cadence test (PPU signals
+  per-line/per-frame -- pin counts+periods in ppu_test or a ROM), DMA-driven Mode-3 streaming homebrew.
+- Step 10 remainder: APU channel 1-4 synthesis (currently FIFO + direct-sound playback only).
+- Step 11 (cart saves), 12 (savestates), 13 (compat/perf incl. SpongeBob title), 14 (GUI/SDL2).
+- Step-07 remainder still open per plan: affine OBJs (rot/scal), mid-frame DISPCNT switching,
+  window IRQ, mosaic. Follow-up commits.
+- SpongeBob commercial title — STILL BLOCKED (loading/audio state machine); Step 13 / deep RE.

@@ -64,7 +64,10 @@ void Timers::onWrite(uint32_t addr, uint32_t val, uint8_t size) {
     auto setHalf = [&](bool hi, uint16_t v) {
         if (!hi) {
             T.reload = v;
-            if (!(T.ctrl & 0x80)) T.counter = v;         // disabled: mirror
+            // Step 08 (GBATEK): a TMxL write takes effect IMMEDIATELY -- the
+            // counter is reloaded at once even while the timer runs (while
+            // stopped it mirrors the reload; same assignment either way).
+            T.counter = v;
             T.acc = 0;
         } else {
             const bool wasOn = (T.ctrl & 0x80) != 0;
@@ -88,7 +91,7 @@ void Timers::onWrite(uint32_t addr, uint32_t val, uint8_t size) {
         } else {
             const uint16_t cur = (uint16_t)((T.reload & ~(0xFFu << bit)) | (val << bit));
             T.reload = cur;
-            if (!(T.ctrl & 0x80)) T.counter = cur;
+            T.counter = cur;   // Step 08: write-while-running reloads at once
             T.acc = 0;
         }
     }

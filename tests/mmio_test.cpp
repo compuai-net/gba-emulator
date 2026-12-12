@@ -275,6 +275,29 @@ static void test_timers() {
         // i.e. it is a slow audio-side event, not a per-scanline one.
         CHECK(524288u > 280896u, "TM2 period spans more than one frame");
     }
+
+    // 6) Step 08: TMxL write semantics -- reads show the live counter while
+    //    running; a write while running reloads the counter IMMEDIATELY
+    //    (GBATEK), a write while stopped mirrors it.
+    {
+        Bus bus;
+        prog(bus, 0, 0x0000, 0x80);            // F/1, start, IRQ off
+        bus.stepTimers(100);
+        CHECK(bus.read16(0x04000100u, PC, false) == 100u, "TMxL reads the live counter");
+        bus.write16(0x04000100u, 0xFF00, PC);  // write while running
+        CHECK(bus.read16(0x04000100u, PC, false) == 0xFF00u,
+              "TMxL write while running reloads the counter at once");
+        bus.stepTimers(1);
+        CHECK(bus.read16(0x04000100u, PC, false) == 0xFF01u,
+              "counter resumes from the written reload");
+    }
+    {
+        Bus bus;
+        prog(bus, 0, 0x0000, 0x00);            // stopped
+        bus.write16(0x04000100u, 0xABCD, PC);
+        CHECK(bus.read16(0x04000100u, PC, false) == 0xABCDu,
+              "stopped timer mirrors the reload value");
+    }
 }
 
 int main() {

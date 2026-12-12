@@ -393,3 +393,25 @@ BG2X += 256 per VBlank, BG3 2x green stripes, black backdrop; animation proven b
 in 38400/38400 px (odd shift inverts the 2-px stripe phase). Golden recorded; previous goldens byte-identical.
 **Lesson:** an animated-ROM golden can look "static" if the chosen frame counts land on the same pattern
 phase (stripe period 2 px: shifts 10 and 20 px are both even) — compare odd/even frame counts to prove motion.
+
+### Step 08 — Timer write-while-running + BIOS-shim IRQ dispatch contract (verified 2026-12-12)
+- **TMxL write semantics (GBATEK, pinned in mmio_test):** writing the reload value takes effect
+  immediately -- while running the counter is reloaded at once, while stopped it mirrors. Reads of
+  TMxL always return the live counter. (timers.cpp setHalf + byte path.)
+- **BIOS shim IRQ contract (bios_shim.inc / gen-bios-shim.py, Step 06 design):** fake BIOS at
+  0x00000000-0x3FF. Vector 0x18 (IRQ) and 0x1C (FIQ) -> `b 0x140`. Dispatcher at 0x140:
+  `stmfd r13!,{r0-r3,r12,lr}` -> `ldr r0,[pc,#0x14]` (= literal 0x03007FFC @0x160) ->
+  `add r14,r15,#0` (LR_irq=0x150) -> `ldr r15,[r0]` (tail-call user handler). User handler MUST
+  return with `BX lr` (lands at 0x150: `ldmfd` pop + `subs r15,r14,#4` = CPSR restore + re-execute).
+  The user handler address lives at IWRAM **0x03007FFC** (gbadoc). 0x03007FFC is not an ARM MOV
+  immediate -> build via 0x03000000 + 0x7F00 + 0xFC, or a literal pool.
+- **CPU IRQ path:** pollIrq (per instruction boundary) requires ime (synced from MMIO 0x04000208
+  every boundary), !CPSR.I, IE&IF != 0; enterException banks LR_irq = (not-yet-executed addr)+4.
+  Per-boundary IME-sync MMIO reads are NOT trace-logged (trace stays small for spin loops).
+- **Timer-driven scroll ROM (tests/roms/timerscroll.gba):** TM0 F/64 + reload 0xEEDB = 280896-cycle
+  period = exactly 1 emulator frame -> 1 IRQ/frame, +4 px BG0HOFS; 300 frames x2 byte-identical,
+  299 IF-clears, HOFS wrap (299*4) mod 256 = 0xAC. Golden recorded (FRAMES=10).
+- **Keystone 0.9.2:** LDRH/STRH immediate offset < 0x100 only (>=0x100 -> "Missing CPU feature");
+  use computed-address `[r2]`. No `.fill` directive. Word loads/stores take full 12-bit offsets.
+- **/tmp is a 256 MB tmpfs** -- a runaway trace can fill it and make mkstemp-based test traces write
+  0 bytes (silent 13-failure cascade in mmio_test). Keep big traces in /workspace/.tmp.
