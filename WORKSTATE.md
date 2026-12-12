@@ -10,8 +10,13 @@ Step 06 IN PROGRESS — acceptances (a) and (b) DONE and golden-verified; (c) Sp
 IRQ-storm bug FIXED (native SWI #6 Div + SWI-vector correction; A/B-proven). **NEW (this commit): SWI/LR-clobber
 fix** — per-mode r14 (LR) banking + non-SVC boot mode; the retail `bl wrapper; swi; mov pc,lr` BIOS-call pattern
 no longer loops (see "Step 06 SWI/LR-clobber fix" below). SpongeBob now runs real IWRAM code (VRAM clear, DMA2
-audio re-arm) instead of freezing in the SWI wrapper — but the title is STILL not rendered (parked in the
-loading/audio state machine; needs Step 10 APU completion or deep RE).
+audio re-arm) instead of freezing in the SWI wrapper. **NEW (this commit): APU sound-window fix** — the Step-10
+APU was built at a WRONG MMIO window (0x4000600-0x400063F, Game-Boy-style NR naming) instead of the real GBA
+sound block 0x4000060-0x40000AF, so the cart's SOUNDCNT_X master-enable and DMA2->FIFO_B sound feed never
+reached the APU; re-pointed the APU + Bus routing + APU tests to the real window. Sound FIFO feed went 0 ->
+71,971 writes/300f and the WAV is now audible (maxabs 32768). The title is STILL not rendered (the ROM keeps
+painting its loading screen + audio but never transitions — parked in the loading/audio state machine; needs
+the full BIOS (Step 13) or deep RE of the loader).
 Full suite green: unit 85/85 (64 + 21 new timer checks), ARM 56/56 (45 + 11 halfword/signed-family
 cases), Thumb 43/43, PPU 44/44, DMA 20/20; dummy/mode3/scroll goldens byte-identical across separate
 process runs (`bash scripts/run-tests.sh` → EXIT=0, "all ROMs OK (golden-verified)").
@@ -221,6 +226,31 @@ Render changes from 100%-white to a mauve backdrop with partial white shapes
 loading/audio state machine; the full title is NOT yet reached. Env-gated diagnostic
 scaffolding kept (off by default, golden-safe): GBA_TRACE_INSTR (full instruction trace)
 + GBA_HEARTBEAT (periodic PC/sp print) in gba.cpp.
+
+### Step 10 APU sound-window fix (DONE, verified 2026-12-12)
+**ROOT CAUSE:** the Step-10 APU (pulled forward) was implemented at a WRONG MMIO
+window. apu.cpp used `kSndBase=0x4000600 .. kSndEnd=0x4000640` with Game-Boy-style
+register names (NR10/NR50/NR52), and bus.cpp routed only `0x4000600-0x400063F` to the
+APU. The REAL GBA sound block (per the GBATEK-derived MMIO registry, and confirmed by
+the cart's own writes) is **0x4000060-0x40000AF**: SOUND1-4CNT 0x60-0x7C, SOUNDCNT_L/H/X
+0x80/0x82/0x84, FIFO_A/B 0xA0/0xA4. SpongeBob writes SOUNDCNT_X=0x80 (master enable) at
+0x4000084 and DMA2-targets FIFO_B at 0x40000A4 -- both fell through to the passive MMIO
+registry and NEVER reached the APU. Result: master stayed off -> `fifoLow()` returned
+false -> `triggerSpecial()` never ran the sound DMA -> the FIFO was fed 0 samples.
+
+**FIX:** re-pointed the APU to the real window -- apu.cpp constants (kSndBase 0x60,
+kSndEnd 0xB0, kSndCntL/H/X 0x80/0x82/0x84, kSndBias 0x86, kFifoA/B 0xA0/0xA4), bus.cpp
+read+write routing (6 sites: 0x4000600-0x400063F -> 0x4000060-0x40000AF), and the APU
+unit-test addresses. The vestigial IS_IO upper bound (0x4000640) is left in place
+(harmless unused region).
+
+**VERIFY:** run-tests.sh EXIT=0 -- APU tests 27/27 (re-addressed), all other suites +
+dummy/mode3/scroll goldens byte-identical (those ROMs never touch the sound window).
+**SpongeBob:** sound-FIFO feed 0 -> 71,971 writes/300 frames; WAV audible (maxabs 32768,
+32053/48000 non-zero). The game now runs its audio driver for real -- but the DISPLAY is
+unchanged (still the mauve loading backdrop + partial shapes at 300 AND 1500 frames; the
+ROM keeps painting ~407K VRAM writes + audio but never transitions to the title). The
+remaining blocker is the loader state machine, not audio.
 
 ## Facts
 - Correct GBA map: EWRAM 0x02000000 (256K), IWRAM 0x03000000 (32K), IO 0x04000000, Palette 0x05000000,

@@ -17,12 +17,12 @@ static int g_checks = 0, g_failures = 0;
 using namespace gba;
 
 // Sound MMIO (GBATEK).
-static const uint32_t CNT_L  = 0x4000620u;  // master volume / stereo
-static const uint32_t CNT_H  = 0x4000622u;  // DMA A/B enable
-static const uint32_t CNT_X  = 0x4000624u;  // bit 7 = master enable
-static const uint32_t BIAS   = 0x4000628u;  // sound bias
-static const uint32_t FIFO_A = 0x4000630u;
-static const uint32_t FIFO_B = 0x4000634u;
+static const uint32_t CNT_L  = 0x4000080u;  // master volume / stereo
+static const uint32_t CNT_H  = 0x4000082u;  // DMA A/B enable
+static const uint32_t CNT_X  = 0x4000084u;  // bit 7 = master enable
+static const uint32_t BIAS   = 0x4000086u;  // sound bias
+static const uint32_t FIFO_A = 0x40000A0u;
+static const uint32_t FIFO_B = 0x40000A4u;
 
 // DMA channel 3 registers (the one SpongeBob's boot stub uses).
 static const uint32_t SAD3  = 0x40000D4u;
@@ -50,8 +50,8 @@ static void test_control_reg_echo() {
     CHECK(h.bus.read16(BIAS,  0) == 0x0200, "SOUNDBIAS echo");
     CHECK(h.apu.masterEnabled(), "SOUNDCNT_X bit7 enables the master");
     // ch1 CNT slot stores + echoes.
-    h.bus.write16(0x4000600u, 0x00FF, 0);
-    CHECK(h.bus.read16(0x4000600u, 0) == 0x00FF, "SOUND1CNT_L echo");
+    h.bus.write16(0x4000060u, 0x00FF, 0);
+    CHECK(h.bus.read16(0x4000060u, 0) == 0x00FF, "SOUND1CNT_L echo");
     // FIFOs are write-only.
     CHECK(h.bus.read16(FIFO_A, 0) == 0, "FIFO_A reads as 0 (WO)");
 }

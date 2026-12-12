@@ -320,3 +320,19 @@ backdrop with partial white shapes — **further, but still parked in the loadin
 machine; the full title is NOT yet reached** (sound FIFO 0x40000a0 still gets 0 writes ->
 DMA2 audio not delivering; needs APU/Step 10 feed or deep RE). Env-gated diagnostics kept:
 GBA_TRACE_INSTR + GBA_HEARTBEAT (gba.cpp, off by default, golden-safe).
+
+### Step 10 — APU sound-window fix (DONE, verified 2026-12-12)
+**The pulled-forward APU was at the WRONG MMIO window.** apu.cpp served
+`0x4000600-0x400063F` (with Game-Boy NR10/NR50/NR52 naming) and bus.cpp routed only that
+range to the Apu. The real GBA sound block is **0x4000060-0x40000AF** (MMIO registry +
+the cart's writes agree): SOUNDCNT_X=0x4000084 (master enable), FIFO_A/B=0x40000A0/0xA4.
+SpongeBob's master-enable write (0x4000084=0x80) and its DMA2->FIFO_B sound feed
+(0x40000A4) fell through to the passive registry and never reached the APU -> master off
+-> `fifoLow()` false -> sound DMA (`triggerSpecial`, timing==3) never ran -> 0 samples.
+
+**Fix:** APU constants + Bus read/write routing (6 sites) + APU unit-test addresses
+re-pointed to 0x4000060-0x40000AF. Verified: run-tests EXIT=0 (APU 27/27, goldens
+byte-identical -- dummy/mode3/scroll never touch sound). **Effect:** SpongeBob sound-FIFO
+feed 0 -> 71,971 writes/300f, WAV audible (maxabs 32768). **Title STILL not rendered** --
+the ROM keeps painting its loading backdrop + audio but never transitions; the loader
+state machine (not audio) is the remaining blocker -> full BIOS (Step 13) or deep RE.

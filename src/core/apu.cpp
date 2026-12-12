@@ -3,18 +3,21 @@
 
 namespace gba {
 
-// Sound MMIO window (GBATEK "Sound Control Registers" 0x4000600-0x400063F).
-static const uint32_t kSndBase = 0x4000600u;
-static const uint32_t kSndEnd  = 0x4000640u;
+// Sound MMIO window (GBATEK "Sound Control Registers" 0x4000060-0x40000AF).
+// (Step 10 originally used 0x4000600-0x400063F -- a wrong window that never
+// matched the registry / retail games; fixed so the APU serves the real GBA
+// sound block the cart actually writes.)
+static const uint32_t kSndBase = 0x4000060u;
+static const uint32_t kSndEnd  = 0x40000B0u;
 
 // Individual register addresses inside the window.
-static const uint32_t kSnd1CntL = 0x4000600u;  // ch1 sweep      (NR10)
-static const uint32_t kSndCntL  = 0x4000620u;  // master vol/stereo (NR50)
-static const uint32_t kSndCntH  = 0x4000622u;  // DMA enable     (NR51?)
-static const uint32_t kSndCntX  = 0x4000624u;  // master enable  (NR52)
-static const uint32_t kSndBias  = 0x4000628u;  // sound bias
-static const uint32_t kFifoA    = 0x4000630u;
-static const uint32_t kFifoB    = 0x4000634u;
+static const uint32_t kSnd1CntL = 0x4000060u;  // ch1 sweep      (NR10)
+static const uint32_t kSndCntL  = 0x4000080u;  // master vol/stereo (NR50)
+static const uint32_t kSndCntH  = 0x4000082u;  // DMA enable     (NR51?)
+static const uint32_t kSndCntX  = 0x4000084u;  // master enable  (NR52)
+static const uint32_t kSndBias  = 0x4000086u;  // sound bias
+static const uint32_t kFifoA    = 0x40000A0u;
+static const uint32_t kFifoB    = 0x40000A4u;
 
 void Apu::writeFifo(SoundFifo& f, uint32_t val, uint8_t size) {
     // Each 16-bit lane of the write pushes one s16 sample (low lane first).
@@ -47,7 +50,7 @@ void Apu::onWrite(uint32_t a, uint32_t val, uint8_t size) {
         case kSndCntX: setSndCntX((uint16_t)val); break;
         case kSndBias: sndBias_ = (uint16_t)val; break;
         default:
-            // ch1-4 CNT slots: 0x4000600-0x400061E (stored + echoed; synthesis
+            // ch1-4 CNT slots: 0x4000060-0x400007E (stored + echoed; synthesis
             // is a documented follow-up).
             if (a < kSndCntL) chCnt_[(a - kSndBase) / 2u] = (uint16_t)val;
             break;
