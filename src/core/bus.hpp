@@ -31,6 +31,11 @@ public:
     // Direct IF writes are write-1-to-clear, so a device cannot raise an IRQ
     // by writing the register; it must go through Mmio::raiseIrq().
     void raiseIrq(uint16_t mask) { mmio_.raiseIrq(mask); }
+    // Step 06: HALT mode. A write to HALTCNT (0x04000301, bit0=0) latches a
+    // halt request; the CPU consumes it at its next instruction boundary
+    // (Cpu::step) and pauses until (IE & IF) != 0. GBATEK "Low Power Mode".
+    void requestHalt() { haltReq_ = true; }
+    bool consumeHalt() { bool b = haltReq_; haltReq_ = false; return b; }
     uint16_t* palette() { return palette_; }     // 0x05000000
     uint8_t* vram()  { return vram_; }           // 0x06000000, 96K (flat, no mirror)
     uint8_t* oam()   { return oam_; }            // 0x07000000
@@ -55,6 +60,7 @@ private:
     std::vector<uint8_t> rom_;
     MemTraceFn traceFn_;
     Ppu* ppu_ = nullptr;                    // Step 06 (optional)
+    bool haltReq_ = false;                  // Step 06: HALTCNT write latch
     Dma dma_;                               // Step 06 (owns Bus* backref)
 
     void traceMem(uint32_t a, uint32_t v, int s, uint32_t pc, bool isWrite);

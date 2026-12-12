@@ -87,7 +87,8 @@ void Cpu::reset(uint32_t romBase) {
     r[15] = romBase + 8;         // GBA boot: PC starts past the vector table
     ime = false;                  // fresh interrupt state (handRun reuses one
     eiPending = false;            // Cpu -- reset() must clear it, else a prior
-}                                 // case's ime leaks into the next one)
+    halted = false;               // case's ime/halted leak into the next one
+}
 
 // ---------------- Step 05/06: instruction-boundary semantics ---------------
 // Every instruction boundary: (1) sync the IME register (0x04000208) into the
@@ -104,6 +105,25 @@ uint32_t Cpu::step() {
     // effect at the very next boundary's poll; the ei() test hook still gets
     // exactly one deferred raise that lands after the poll (gboy lesson).
     if (bus) ime = (bus->read16(0x04000208u, r[15], false) & 1u) != 0;
+    // Step 06: HALT mode. A write to HALTCNT (0x04000301, bit0=0) latches a
+    // halt request on the Bus; the CPU picks it up at the next boundary and
+    // pauses. While paused it advances the master clock in line-sized slices
+    // (returning the slice so the frame loop steps the PPU) without executing
+    // anything. An enabled, pending IRQ ((IE & IF) != 0) wakes it; on the wake
+    // boundary pollIrq below then delivers the exception, and the shim's
+    // `subs pc, lr, #4` resumes at the not-yet-executed instruction after the
+    // HALTCNT write -- exactly the real-hardware behaviour.
+    if (bus && bus->consumeHalt()) halted = true;
+    if (halted) {
+        uint32_t ie   = bus->read16(0x04000200u, r[15], false);
+        uint32_t iflg = bus->read16(0x04000202u, r[15], false);
+        if ((ie & iflg) == 0) {
+            const uint32_t kHaltSlice = 1232;   // one PPU line (Ppu::kLineCycles)
+            cycles += kHaltSlice;
+            return kHaltSlice;
+        }
+        halted = false;                          // woken: fall through to pollIrq
+    }
     if (pollIrq(*bus)) { cycles += 3; return 3; }   // exception entry cost (documented choice)
     if (eiPending) {
         eiPending = false;

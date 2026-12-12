@@ -167,6 +167,7 @@ void Bus::write32(uint32_t a, uint32_t v, uint32_t pc) {
             iwram_[(idx + i) & 0x7FFF] = (uint8_t)(v >> (8 * i));
     } else if (IS_IO) {
         mmio_.write(a, 4, v);
+        if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT bit0=0
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 4);
     } else if (IS_PALETTE) {
         palette_[(a & 0x3FE) >> 1] = (uint16_t)v;
@@ -197,6 +198,7 @@ void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
         if (ppu_ && a == 0x04000004u) mmio_.write(a, 2, (uint16_t)(v & 0xFFF8u));
         else if (ppu_ && a == 0x04000006u) { /* RO */ }
         else mmio_.write(a, 2, v);
+        if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT bit0=0
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 2);
     } else if (IS_PALETTE) {
         palette_[(a & 0x3FE) >> 1] = v;
@@ -220,6 +222,7 @@ void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
         iwram_[IWRAM_MIRROR_IDX & 0x7FFF] = v;
     } else if (IS_IO) {
         mmio_.write(a, 1, v);
+        if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT=0 -> halt
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 1);
     } else if (IS_PALETTE) {
         uint16_t* p = &palette_[(a & 0x3FE) >> 1];

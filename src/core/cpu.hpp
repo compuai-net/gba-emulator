@@ -43,6 +43,10 @@ struct Cpu {
     // --- Step 05: interrupt master enable + EI delay (gboy lesson) --------
     bool ime = false;            // GBA master enable (internal; no MMIO bit)
     bool eiPending = false;      // ei() raises ime at the NEXT instruction boundary
+    bool halted = false;         // Step 06: HALT mode (GBATEK 0x04000301 HALTCNT).
+                                 // While set the CPU executes nothing; it wakes
+                                 // when (IE & IF) != 0 (GBATEK: "the CPU is paused
+                                 // as long as (IE AND IF)=0").
     void ei();                   // schedule delayed IME raise
     void di();                   // clear IME and cancel a pending ei()
     // IRQ dispatch at an instruction boundary. Returns true when an exception

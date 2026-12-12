@@ -89,6 +89,12 @@ int gba_run(const Config& cfg, Result& res) {
     cpu.r[13] = 0x03007FE0u;
     cpu.r[15] = 0x08000000u;             // boot at the cart entry branch (+0)
     cpu.ime = false;                     // IME also gated by MMIO 0x04000208
+    // The real BIOS hands the cartridge control with IRQs unmasked
+    // (CPSR.I=0): commercial carts never clear CPSR.I themselves and rely on
+    // VBlank IRQs being deliverable from the first frame. Verified against
+    // SpongeBob -- with CPSR.I left masked its boot loop stalls for ever
+    // waiting for its first VBlank handler. BIOS-less hand-off must match.
+    cpu.cpsr &= ~0x80u;                  // unmask IRQs at the BIOS-less hand-off
 
     uint64_t budget = cfg.maxCycles
                     ? cfg.maxCycles
@@ -100,7 +106,14 @@ int gba_run(const Config& cfg, Result& res) {
         // Audio: silence until the APU (Step 10); keep the ring drained so
         // the WAV output stays deterministic.
         // ~802 silent samples per frame (48 kHz / ~59.73 Hz).
-        while (ring.pending() < (uint32_t)(cpu.cycles / 350ull)) ring.push(0);
+        // Target ~cycles/350 samples (~802/frame at 48 kHz / ~59.73 Hz),
+        // CAPPED at the ring capacity (2 s = 96000): pending() is min(total,capacity),
+        // so an uncapped larger target is unreachable and this loop spun forever --
+        // it stalled every ROM at frame 120 (cpu.cycles/350 crosses 96000 there).
+        const uint64_t audioTarget = cpu.cycles / 350ull;
+        const uint64_t audioCap = ring.capacity();
+        while (ring.pending() < (audioTarget < audioCap ? audioTarget : audioCap))
+            ring.push(0);
     }
     res.cycles = cpu.cycles;
     res.frames = res.cycles / (uint64_t)Ppu::kFrameCycles;
