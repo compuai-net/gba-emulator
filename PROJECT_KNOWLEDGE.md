@@ -178,18 +178,29 @@
   (deterministic); dummy goldens unchanged. Proves the PPU bitmap path end-to-end (CPU -> VRAM -> DISPCNT ->
   fb) with no BIOS. Gotcha: `mov r6,#0xFFFF` is NOT a valid single ARM immediate (only 8-bit + rotate) —
   keystone silently emitted a wrong opcode; white is now built from valid instructions.
-- SpongeBob boot state (current diagnosis): the timer fix got the ROM out of the old HALT/idle loop. It now
-  boots far: programs timers + audio DMA channels, enables IME, sets DISPCNT (Mode 4), clears VRAM, loads a
-  palette, decompresses ~196 KB into EWRAM, and feeds audio FIFOs via DMA. Steady-state loop (200-frame MMIO
-  histogram) = re-arm DMA ch1/ch2 CNT_H (0x400000C6/0x400000D2) + read IE|IF (0x40000200) + clear IF
-  (0x40000202) — a pure audio-feed loop on the Timer2 IRQ; it polls NO key input, NO FIFO level, NO timer
-  counter. Graphics go ONLY into a VRAM working buffer (0x06014000+), NEVER into the Mode-4 framebuffer
-  (0x06000000/0x0600A000). After 30 000 frames (~500 s) the screen is still blank. Hypothesis: waits for
-  audio playback (or a VBlank-driven loading counter) before blitting => needs APU (Step 10) or deep RE.
-  Title screen NOT rendered => acceptance (c) NOT met. Acceptance (a) Mode-3 homebrew golden is now DONE
-  (see above); (b) scrolling-text homebrew is TODO. Scope decision needed for (c): pull APU (Step 10) forward
-  vs. accept partial Step 06 + move to Step 07. Dummy goldens re-recorded (CPU/PPU behavior changed);
-  internally consistent.
+- SpongeBob boot state (post-timer-fix re-measurement, 2026-12-12 — SUPERSEDES the
+  buggy-timer diagnosis): the 200-frame trace (sb_trace_fixed.log) after timer fix
+  4b7b9ff shows the ROM is NOT in a clean audio-wait. It is in an IRQ STORM:
+  ~1,051,837 IRQ dispatches / 200 frames (~5,259/frame, ~315 kHz) via the shim
+  trampoline (0x160 literal reads = 1,047,259), matching the game-loop iteration
+  rate. The game writes IF (0x4000202) ONCE at boot (IF=0x1, clears VBlank, at
+  pc=0x3003d58) and NEVER again; the steady-state loop does ZERO MMIO. IE=0x25
+  (VBlank + V-Counter-match + Timer2). An IF bit stays set and is never cleared =>
+  pollIrq re-fires => storm. NOTE: the earlier timer-fix analysis inferred "the
+  handler clears IF bits 0x01/0x04/0x20", but this trace shows only ONE IF write —
+  the IF-clear path is NOT executing in this state (suspect the BIOS-less shim /
+  hand-off, or our PPU/Bus IF set-vs-clear). Corrupt state: the IRQ trampoline
+  PUSHes to a cart-space stack (SP~0x8659851b), LR_irq=0xfff70003; the game writes
+  0xa5 bytes to a decrementing address and fills a job struct {src=0x300a5c8,
+  dst=0x2007895, len=0x150} at 0x3007fe8. VRAM writes 551,670 / EWRAM 563,293
+  (boot clear/palette/decompress + some steady-state); the Mode-4 framebuffer is
+  never blitted => title not rendered. Sound IS configured at boot (DMA1 IWRAM
+  0x03000000->FIFO_A 0x40000A0, DMA2 0x03000400->FIFO_B 0x40000A4, CNT_H 0xB640,
+  SOUNDCNT_H=0xDA06, SOUNDCNT_X=0x80) but steady state never re-arms it, so an APU
+  alone will NOT unblock (c). CONCLUSION: (c) is blocked by the IRQ storm /
+  interrupt delivery (+ corrupt SP/pointers), NOT the missing APU. Next lever:
+  root-cause the storm (which IF bit; shim vs PPU vs Bus IF handling), then
+  re-assess. Full detail in WORKSTATE.md.
 
 ### Step 06 timer correctness fix (DONE, verified 2026-12-12)
 GBATEK timer layout (authoritative, /workspace/gbatek.htm): TMxH bits 0-1 = prescaler

@@ -68,21 +68,38 @@ machine (see "SpongeBob boot state"). Rendering it needs the APU (Step 10) or de
         cycle 512; TM2 IRQ exactly at chunk 1024 (524288 cycles), counter walking 1 tick per chunk.
   - Harnesses green: unit 85/85, ARM 56/56, Thumb 43/43, PPU 44/44, DMA 20/20; all goldens byte-identical.
 
-## SpongeBob boot state (current diagnosis)
-NB 2026-12-12: this diagnosis was recorded with the BUGGY timer block. The "~106k CNT_H writes /
-200 frames" audio re-arm loop rate was TM2 running F/1 (274 IRQ/frame). With the fixed cascade the
-TM2 IRQ rate is ≈ 1.9/frame (32 Hz) — the loop dynamics (and possibly the gate itself) must be
-re-measured before concluding the APU is required. Re-run pending.
-- Boots + loads: post-BIOS init, IWRAM stub, then real game code. Programs timers + audio DMA channels,
-  enables IME, sets DISPCNT (Mode 4), clears VRAM, loads a palette, decompresses ~196 KB into EWRAM.
-- Steady-state loop (200-frame MMIO histogram): re-arm DMA ch1/ch2 CNT_H (0x400000C6 / 0x400000D2,
-  ~106k writes) + read IE|IF (0x40000200) + clear IF (0x40000202). A pure audio-feed loop on the
-  Timer2 IRQ. It polls NO key input, NO FIFO level, NO timer counter inside the loop.
-- Graphics go ONLY into a VRAM working buffer (0x06014000+, ~2305 non-zero halfwords in 200 frames),
-  NEVER into the Mode-4 framebuffer (0x06000000 / 0x0600A000). Nothing is ever blitted to the screen.
-- After 30 000 frames (~500 s) the screen is still blank. Hypothesis: the ROM waits for audio playback
-  to finish (or drives a loading counter from VBlank) before blitting => needs the APU (Step 10) or deep RE.
-- Title screen NOT rendered => Step 06 acceptance (commercial title renders sane) NOT met.
+## SpongeBob boot state (post-timer-fix re-measurement, 2026-12-12)
+Supersedes the buggy-timer diagnosis. Re-ran the 200-frame trace after the timer
+correctness fix (4b7b9ff) — the "Re-run pending" item below is now DONE. The steady
+state is NOT the old "audio-feed loop on Timer2 IRQ" and NOT a clean audio gate.
+Findings (sb_trace_fixed.log, frames=200):
+- IRQ STORM: ~1,051,837 IRQ-handler invocations (handler writes 0xbb) / 200 frames
+  ~= 5,259 IRQ/frame (~315 kHz) vs VBlank 60 Hz. It matches the game-loop iteration
+  rate (~5,277/frame): EVERY loop iteration takes an IRQ. Trampoline dispatches
+  (shim reads 0x160) = 1,047,259 — consistent.
+- Mechanism: pollIrq (cpu.cpp:160) fires on (IE & IF) != 0; entry sets CPSR.I, the
+  return restores it. The game writes IF (0x4000202) ONCE at boot (IF=0x1, VBlank
+  bit) and NEVER again in steady state; its handler (0x3003d30 via shim ptr
+  0x3007ffc) writes 0x0->0x90000 / 0xbb->0x92239, NOT IF. The VBlank IF bit stays
+  set => the IRQ re-fires at every boundary => storm. Real HW would behave the same
+  unless the game clears IF elsewhere; suspect the BIOS-less shim / hand-off or an
+  IF set-vs-clear mismatch in our PPU/Bus. NOT yet root-caused.
+- Corrupt state: the IRQ trampoline (shim 0x140) PUSHes to a CART-space "stack"
+  (SP~0x8659851b); LR_irq=0xfff70003 (garbage). The game writes 0xa5 bytes to a
+  decrementing address (0x86598657 -> 0x9ff13cf over the run) and fills a job struct
+  {0,0,src=0x300a5c8,dst=0x2007895,len=0x150} at 0x3007fe8 each iteration.
+- Memory activity IS present: VRAM writes 551,670; EWRAM writes 563,293 (boot-time
+  clear/palette/decompress + some steady-state). The Mode-4 framebuffer is still not
+  blitted => title not rendered.
+- Sound IS configured at boot: DMA1 IWRAM 0x03000000->FIFO_A 0x40000A0, DMA2 IWRAM
+  0x03000400->FIFO_B 0x40000A4 (CNT_H 0xB640), SOUNDCNT_H=0xDA06, SOUNDCNT_X=0x80.
+  But steady state never re-arms the sound DMA and the IRQ storm dominates, so an APU
+  alone will NOT unblock (c).
+CONCLUSION: (c) is blocked by the IRQ storm / interrupt delivery (and the corrupt
+SP/pointers), NOT by the missing APU. The APU pull-forward (option A) is not
+supported by this evidence. Next lever: root-cause the IRQ storm (which IF bit, who
+sets/clears it; shim vs PPU vs Bus), then re-assess. Deep RE / Step 10 APU remain
+fallbacks.
 
 ## Facts
 - Correct GBA map: EWRAM 0x02000000 (256K), IWRAM 0x03000000 (32K), IO 0x04000000, Palette 0x05000000,
@@ -94,7 +111,16 @@ re-measured before concluding the APU is required. Re-run pending.
   they mismatch the deadbeef EWRAM-selftest trace lines (false "stale golden" alarm, 2026-12-12).
 
 ## Next (Step 06)
-- Acceptance (steps/step-06-*): (a) Mode-3 homebrew golden PNG — DONE. (b) smooth scrolling text BG
-  homebrew — DONE. (c) SpongeBob Mode-4 title renders sane — BLOCKED (audio gate; needs Step 10 APU or RE).
-- Options: A) pull the APU (Step 10) forward to satisfy the SpongeBob audio gate; B) accept the partial
-  Step 06 ((a)+(b) done, (c) documented as blocked) and move to Step 07.
+- Acceptance (steps/step-06-*): (a) Mode-3 homebrew golden PNG — DONE. (b) smooth
+  scrolling text BG homebrew — DONE. (c) SpongeBob Mode-4 title renders sane —
+  BLOCKED (IRQ storm / interrupt delivery; see the post-timer-fix re-measurement —
+  NOT an audio gate, so the APU pull-forward does not apply).
+- User directive "A und dann B": A = pull the APU (Step 10) forward to satisfy the
+  SpongeBob audio gate; B = accept the partial Step 06 ((a)+(b) done, (c) documented
+  as blocked) and move to Step 07. The post-fix re-measurement shows A's premise
+  (audio gate) is WRONG — the blocker is the IRQ storm + corrupt SP/pointers. An APU
+  would not unblock (c). Recommendation: root-cause the IRQ storm (the real blocker)
+  as the next focused effort, OR proceed to B (Step 07). The APU stays properly home
+  in Step 10; SpongeBob (c) is deferred until the storm is fixed. Awaiting user
+  confirmation since the new evidence changes the A/B plan.
+
