@@ -279,7 +279,7 @@ static void test_dma_to_fifo_playback() {
     h.bus.write16(CNT_X, 0x0080, 0);                 // master on
     h.bus.write32(SAD3, 0x02000000u, 0);             // source: EWRAM
     h.bus.write32(DAD3, FIFO_A, 0);                  // dest:   FIFO_A
-    h.bus.write16(CNTL3, 3, 0);                      // 4 transfers
+    h.bus.write16(CNTL3, 4, 0);                      // 4 transfers
     // enable, 16-bit, immediate, DEST-FIXED (CNT_H bits 5-6 = 2) so every
     // transfer hits the FIFO push port (increment mode would scatter samples
     // across the FIFO_A/B register pair).

@@ -135,7 +135,8 @@ C("tr_ldrh_pre_wb", ["ldrh r0,[r1,#4]!"],
 C("tr_strh_reg", ["strh r0,[r1,r2]"],
   [(A_MEM16,DATA+6,0xBEEF)], initR=[0xBEEF,DATA,6]+[0]*13)
 C("tr_ldrh_reg", ["ldrh r0,[r1,r2]"],
-  [(A_REG,0,0xCAFE)], initR=[0,DATA,6]+[0]*13, preset=[(DATA+6,0xCAFE)])
+  [(A_REG,0,0xCAFE)], initR=[0,DATA,6]+[0]*13,
+  preset=[(DATA+4,0xCAFE0000)])   # aligned word: halfword 0xCAFE at DATA+6
 C("tr_strh_reg_neg", ["strh r0,[r1,-r2]"],
   [(A_MEM16,DATA,0xF00D)], initR=[0xF00D,DATA+8,8]+[0]*13)
 C("tr_ldrsb_reg", ["ldrsb r0,[r1,r2]"],

@@ -55,10 +55,14 @@ void Dma::runChannel(int c) {
     if (!d.enabled()) return;
     d.queued = false;  // before the copy: re-entrancy guard for drain()
 
-    const uint32_t n = d.transfers();
-    const bool w32 = d.word32();
+    // Sound FIFO DMA (DMA1/2, special timing): hardware ignores CNT_L and the
+    // width/dest-control bits -- every request moves exactly 4 words into the
+    // fixed FIFO port.
+    const bool fifo = (c == 1 || c == 2) && d.timing() == 3;
+    const uint32_t n = fifo ? 4u : d.transfers(c);
+    const bool w32 = fifo || d.word32();
     const uint32_t step = w32 ? 4 : 2;
-    const int sc = d.srcCtrl(), dc = d.destCtrl();
+    const int sc = d.srcCtrl(), dc = fifo ? 2 : d.destCtrl();
     uint32_t src = d.sad, dst = d.dad;
 
     for (uint32_t i = 0; i < n; i++) {
@@ -126,7 +130,7 @@ void Dma::drain(uint32_t addr) {
         const DmaChannel& d = ch_[c];
         if (!d.queued || !d.enabled()) continue;
         const uint32_t lo = d.dad;
-        const uint32_t hi = d.dad + d.transfers() * d.unitSize();
+        const uint32_t hi = d.dad + d.transfers(c) * d.unitSize();
         if (addr >= lo && addr < hi) runChannel(c);
     }
 }

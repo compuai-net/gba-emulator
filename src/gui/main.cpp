@@ -63,11 +63,11 @@ const PressBind kPresses[] = {
     {"LEFT", GBA_KEY_LEFT}, {"RIGHT", GBA_KEY_RIGHT},
 };
 
-// RGB555 -> RGB888 -- GBA colour word: B = bits 0-4, G = bits 5-9, R = bits 10-14.
+// RGB555 -> RGB888 -- the SAME formula as the CLI/goldens (red = bits 0-4).
 inline void rgb555_to_rgb888(uint32_t v, uint8_t* dst) {
-    const uint32_t r5 = (v >> 10) & 0x1Fu;
+    const uint32_t r5 = v & 0x1Fu;
     const uint32_t g5 = (v >> 5) & 0x1Fu;
-    const uint32_t b5 = v & 0x1Fu;
+    const uint32_t b5 = (v >> 10) & 0x1Fu;
     dst[0] = (uint8_t)((r5 << 3) | (r5 >> 2));
     dst[1] = (uint8_t)((g5 << 3) | (g5 >> 2));
     dst[2] = (uint8_t)((b5 << 3) | (b5 >> 2));

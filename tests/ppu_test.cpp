@@ -24,6 +24,13 @@ static void write16(Bus& bus, uint32_t addr, uint16_t v, uint32_t pc = 0) { bus.
 static uint16_t read16(Bus& bus, uint32_t addr, uint32_t pc = 0) { return bus.read16(addr, pc); }
 static void vram16(Bus& bus, uint32_t off, uint16_t v) { bus.write16(0x06000000 + off, v, 0); }
 static void pal16(Bus& bus, uint32_t off, uint16_t v) { bus.write16(0x05000000 + off, v, 0); }
+// Set ONE VRAM byte for test setup. Hardware 8-bit VRAM stores duplicate the
+// byte into both halves of the halfword, so set it via read-modify-write16.
+static void vram8(Bus& bus, uint32_t addr, uint8_t v) {
+    uint32_t a = addr & ~1u; uint16_t h = bus.read16(a, 0);
+    h = (addr & 1u) ? (uint16_t)((h & 0x00FF) | (v << 8)) : (uint16_t)((h & 0xFF00) | v);
+    bus.write16(a, h, 0);
+}
 
 // ---------------------------------------------------------------- timing
 static void test_timing() {
@@ -230,7 +237,7 @@ static void test_mode45() {
     // transparent -> backdrop.  Line stride is 240 bytes (SpongeBob fix:
     // it used to be 160 = mode-5 width, smearing real mode-4 games).
     write16(bus, 0x04000000, 4, 0);
-    bus.write8(0x06000000 + 10 * 240 + 5, 3, 0);     // line 10, x=5 -> idx 3
+    vram8(bus, 0x06000000 + 10 * 240 + 5, 3);        // line 10, x=5 -> idx 3
     pal16(bus, 3 * 2, 0x5678);
     pal16(bus, 0,     0x9999);                    // colour 0 = backdrop
     ppu.renderLineNow(10);
@@ -419,12 +426,12 @@ static void setupAffine(Bus& bus, uint16_t dispcnt, uint16_t bg2cnt,
     write16(bus, 0x0400000C, bg2cnt, 0);          // BGCNT2
     write16(bus, 0x0400000E, bg2cnt, 0);          // BGCNT3 (mirror scene)
     for (int i = 0; i < 64; i++)                  // tile 0: gradient idx 1..64
-        bus.write8(0x06004000 + i, (uint8_t)(1 + i), 0);
+        vram8(bus, 0x06004000 + i, (uint8_t)(1 + i));
     for (int i = 0; i < 64; i++)                  // tile 1: solid idx 3
-        bus.write8(0x06004040 + i, 3, 0);
+        vram8(bus, 0x06004040 + i, 3);
     for (int i = 0; i < 256; i++)                 // map: all tile 0 ...
-        bus.write8(0x06000000 + i, 0, 0);
-    bus.write8(0x06000005, 1, 0);                 // ... except map[5] = tile 1
+        vram8(bus, 0x06000000 + i, 0);
+    vram8(bus, 0x06000005, 1);                    // ... except map[5] = tile 1
     for (int i = 1; i <= 64; i++) pal16(bus, (uint32_t)i * 2, (uint16_t)i);
     pal16(bus, 0, 0xABCD);                        // backdrop
     write16(bus, 0x04000020, (uint16_t)pa, 0);    // BG2 PA..PD

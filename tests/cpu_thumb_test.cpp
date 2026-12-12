@@ -297,14 +297,14 @@ int main() {
             return ok;
         });
 
-    // ---- hand_svc_noop: a SWI other than #6 is a no-op (registers survive) --
-    // ARM swi #0x050000 (number 5) -> the native side does nothing; r0/r1 are
-    // unchanged and execution returns cleanly. (Blocking IntrWait semantics
-    // need timers/IME -- Step 08/13 scope.)
+    // ---- hand_svc_noop: an unassigned SWI is a no-op (registers survive) --
+    // ARM swi #0x2F0000 (number 0x2F, no BIOS function) -> the HLE side does
+    // nothing; r0/r1 are unchanged and execution returns cleanly. (SWI 5 used
+    // to serve here, but it is VBlankIntrWait and now really waits.)
     handRun("hand_svc_noop",
         [&](Cpu& cpu, Bus& bus) {
             const uint32_t VEC = EWRAM_BASE + 0x8000;
-            bus.write32(EWRAM_BASE,     0xEF050000u, 0);  // ARM: swi #0x050000
+            bus.write32(EWRAM_BASE,     0xEF2F0000u, 0);  // ARM: swi #0x2F0000
             bus.write32(EWRAM_BASE + 4, 0xE3A03077u, 0);  // ARM: mov r3,#0x77
             bus.write32(VEC + 0x08,     0xE1B0F00Eu, 0);  // SVC handler: movs pc,lr
             cpu.vectorBase = VEC;

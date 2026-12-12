@@ -258,7 +258,7 @@ static void testEeprom() {
 static void armDma3(Bus& bus, uint32_t src, uint32_t dst, uint32_t transfers) {
     bus.write32(0x40000D4, src, 0);                   // SAD3
     bus.write32(0x40000D8, dst, 0);                   // DAD3
-    bus.write16(0x40000DC, (uint16_t)(transfers - 1), 0);  // CNT_L3
+    bus.write16(0x40000DC, (uint16_t)transfers, 0);        // CNT_L3
     bus.write16(0x40000DE, 0x8000, 0);                // CNT_H3: enable, 16-bit,
                                                      // inc/inc, immediate
 }

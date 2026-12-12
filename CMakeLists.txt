@@ -22,6 +22,7 @@ add_library(gba_core STATIC
   src/core/bus.cpp
   src/core/mmio.cpp
   src/core/cpu.cpp
+  src/core/bios_hle.cpp
   src/core/ppu.cpp
   src/core/dma.cpp
   src/core/timers.cpp

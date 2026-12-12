@@ -75,8 +75,8 @@ main:
     str   r2, [r1]              @ SAD0
     mov   r2, #0x06000000
     str   r2, [r1, #4]          @ DAD0 (FB row 0)
-    mov   r2, #119
-    strh  r2, [r1, #8]          @ CNT_L0 = 119 -> 120 x 32-bit = 240 px
+    mov   r2, #120
+    strh  r2, [r1, #8]          @ CNT_L0 = 120 -> 120 x 32-bit = 240 px
     mov   r2, #0x8400           @ enable + immediate + 32-bit
     strh  r2, [r1, #0xA]        @ CNT_H0 -> runs synchronously on the edge
     @ ---- 2. lineCnt = 0 (EWRAM 0x02000100) ----
@@ -138,7 +138,7 @@ irq:
     add   r7, r0, #0xB0          @ DMA0 block
     str   r3, [r7]
     str   r4, [r7, #4]
-    mov   r3, #119
+    mov   r3, #120
     strh  r3, [r7, #8]
     mov   r3, #0xA400            @ enable + HBlank timing + 32-bit
     strh  r3, [r7, #0xA]

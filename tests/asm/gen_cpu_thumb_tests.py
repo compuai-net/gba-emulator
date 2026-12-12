@@ -30,8 +30,18 @@ def sub_imm(rd, imm):       return 0x3800 | (rd << 8) | imm
 def lsl_imm(imm5, rn, rd):  return (0 << 11) | (imm5 << 6) | (rn << 3) | rd
 def lsr_imm(imm5, rn, rd):  return (1 << 11) | (imm5 << 6) | (rn << 3) | rd
 def asr_imm(imm5, rn, rd):  return (2 << 11) | (imm5 << 6) | (rn << 3) | rd
-def add_reg(rm, rdn):       return 0x1800 | (rm << 6) | rdn     # Rdn += Rm
-def sub_reg(rm, rdn):       return 0x1A00 | (rm << 6) | rdn     # Rdn -= Rm
+def add_reg(rm, rdn):       return 0x1800 | (rm << 6) | (rdn << 3) | rdn  # adds rdn, rdn, rm
+def sub_reg(rm, rdn):       return 0x1A00 | (rm << 6) | (rdn << 3) | rdn  # subs rdn, rdn, rm
+# format 2 full 3-operand forms: Rd = Rs +- Rn / Rd = Rs +- imm3
+def add3(rd, rs, rn):       return 0x1800 | (rn << 6) | (rs << 3) | rd
+def sub3(rd, rs, rn):       return 0x1A00 | (rn << 6) | (rs << 3) | rd
+def add3i(rd, rs, imm3):    return 0x1C00 | (imm3 << 6) | (rs << 3) | rd
+def sub3i(rd, rs, imm3):    return 0x1E00 | (imm3 << 6) | (rs << 3) | rd
+def strh_rm(rt, rn, rm):    return 0x5200 | (rm << 6) | (rn << 3) | rt
+def add_pc_rel(rd, imm8):   return 0xA000 | (rd << 8) | imm8
+def add_sp_rel(rd, imm8):   return 0xA800 | (rd << 8) | imm8
+def hi_cmp(rd, rm):         return 0x4500 | ((rd & 8) << 4) | (rm << 3) | (rd & 7)
+def hi_mov(rd, rm):         return 0x4600 | ((rd & 8) << 4) | (rm << 3) | (rd & 7)
 def misc(op, rm, rdn):      return 0x4000 | (op << 6) | (rm << 3) | rdn
 def add_reg_lo(rd, rm):     return 0x4400 | (rm << 3) | rd      # Rd += Rm (lo)
 def mov_reg(rd, rm):        return 0x4600 | (rm << 3) | rd      # Rd = Rm (0-15)
@@ -87,6 +97,35 @@ C("add_imm",       [add_imm(0,5)], [(A_REG,0,15)], initR=[10])
 C("sub_imm",       [sub_imm(0,3)], [(A_REG,0,7)], initR=[10])
 C("add_reg",       [add_reg(1,0)], [(A_REG,0,15)], initR=[10,5])
 C("sub_reg",       [sub_reg(1,0)], [(A_REG,0,7)], initR=[10,3])
+# ---- regressions (2026-12-12, SpongeBob boot): ARMv4T decode fixes ----
+# format 2: Rd = Rs +- Rn / imm3 (was Rdn +- Rm; imm3 forms were NOPs)
+C("add3_reg",      [add3(2,1,0)], [(A_REG,2,15),(A_REG,1,10)], initR=[5,10])
+C("sub3_reg",      [sub3(2,1,0)], [(A_REG,2,5),(A_C,0,1)], initR=[5,10])
+C("add3_imm_mov",  [add3i(1,0,0)], [(A_REG,1,M3),(A_N,0,1)], initR=[M3,0x23])
+C("sub3_imm",      [sub3i(3,2,7)], [(A_REG,3,M3),(A_C,0,0)], initR=[0,0,6])
+# format 3 ADD imm8 sets C/V
+C("add_imm_carry", [add_imm(0,1)], [(A_REG,0,0),(A_Z,0,1),(A_C,0,1)], initR=[M3])
+# format 1: LSR/ASR #0 encode #32
+C("lsr_32",        [lsr_imm(0,0,1)], [(A_REG,1,0),(A_C,0,1),(A_Z,0,1)], initR=[0x80000000])
+C("asr_32",        [asr_imm(0,0,1)], [(A_REG,1,M3),(A_C,0,1)], initR=[0x80000000])
+# format 5: CMP hi (was ADD), MOV with H1 (mov r8,r0), mov pc,lr branches
+C("hi_cmp",        [hi_cmp(8,0)], [(A_Z,0,1),(A_REG,8,7)], initR=[7]+[0]*7+[7])
+C("hi_mov_h1",     [hi_mov(8,0)], [(A_REG,8,0x5A),(A_REG,0,0x5A)], initR=[0x5A])
+C("mov_pc_lr",     [hi_mov(15,14), 0x1C00, mov_imm(6,0x11), 0xE7FE],
+  [(A_REG,6,0x11)], initR=[0]*14+[BASE+5])
+# format 7: STRH [Rn,Rm] (was NOP)
+C("strh_reg",      [strh_rm(1,0,2)], [(A_MEM16,DATA+6,0xBEEF)], initR=[DATA,0xBEEF,6])
+# format 9/10: byte offset *1, half offset *2 (were *4)
+C("strb_imm_off",  [strb_imm(1,0,3), ldrb_imm(2,0,3)], [(A_MEM8,DATA+3,0xAB),(A_REG,2,0xAB)],
+  initR=[DATA,0xAB])
+C("ldrh_imm_off",  [ldrh_imm(2,0,1)], [(A_REG,2,0x1234)], initR=[DATA],
+  preset=[(DATA,0x12345678)])
+# format 12: ADD Rd, PC/SP, #imm8*4 (was missing)
+C("add_sp_rel",    [add_sp_rel(3,2)], [(A_REG,3,SP0+8)], initR=[0]*13+[SP0])
+C("add_pc_rel",    [0x1C00, add_pc_rel(4,1)], [(A_REG,4,BASE+8)])
+# format 15: LDMIA with Rn in list keeps loaded value
+C("ldmia_rn_in",   [ldmia(0,0x03)], [(A_REG,0,0x1111),(A_REG,1,0x2222)], initR=[DATA],
+  preset=[(DATA,0x1111),(DATA+4,0x2222)])
 C("neg_misc",      [misc(9,1,0)], [(A_REG,0,M3-4)], initR=[0,5])   # r0 = -r1
 # ===================== logic (misc group) =====================
 C("and_misc",      [misc(0,1,0)], [(A_REG,0,0x0F)], initR=[0xFF,0x0F])
@@ -148,12 +187,18 @@ C("b_fwd",         [b_uncond(0,4), 0x1C00,0x1C00,0x1C00, mov_imm(5,0x21)],
 # prefix 11111 = BL (stay Thumb), 11101 = BLX-im (switch to ARM).
 # bl_fwd: F000/F807 -> offset +0xE -> target BASE+0x12 = movs r1,#0x55 (0x2155)
 C("bl_fwd", [0xF000, 0xF807] + [0]*7 + [mov_imm(1, 0x55)],
-  [(A_REG, 1, 0x55), (A_REG, 14, BASE + 4)])
+  [(A_REG, 1, 0x55), (A_REG, 14, BASE + 5)])   # LR = return addr | 1 (Thumb)
 # blx_imm: F000/E80E -> offset +0x1C -> target BASE+0x20. ARM "mov r3,#0x66"
 # (0xE3A03066) stored little-endian as halfwords 0x3066,0xE3A0 at idx 16,17;
 # the ARM decode of those halfwords proves the BLX state switch.
 C("blx_imm", [0xF000, 0xE80E] + [0]*14 + [0x3066, 0xE3A0],
-  [(A_REG, 3, 0x66), (A_REG, 14, BASE + 4)])
+  [(A_REG, 3, 0x66), (A_REG, 14, BASE + 5)])
+# bl_bx_lr: BL to a callee that returns with `bx lr`. LR must carry bit 0 so
+# the return stays in Thumb; the Thumb movs r5,#0x21 at idx2 only executes
+# correctly if it does (regression: SpongeBob crashed on the first bx-lr return).
+# F000/F802 -> target BASE+8 (idx4 = bx lr = 0x4770); idx3 = b . (0xE7FE).
+C("bl_bx_lr", [0xF000, 0xF802, mov_imm(5, 0x21), 0xE7FE, 0x4770],
+  [(A_REG, 5, 0x21), (A_REG, 14, BASE + 5)])
 
 # ===================== PUSH/POP with LR/PC in the register list =============
 # keystone-verified encodings: push {lr}=0xB500, push {r4,lr}=0xB510,

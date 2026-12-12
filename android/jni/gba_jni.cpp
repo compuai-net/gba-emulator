@@ -42,9 +42,9 @@ Java_net_compuai_gba_NativeLib_nativeRunFrame(JNIEnv*, jclass, jlong jhandle) {
 }
 
 // Convert the current 240x160 RGB555 frame into dst: a direct ARGB_8888
-// buffer of 240*160*4 bytes (little-endian memory order B,G,R,A -- exactly
-// what Bitmap.copyPixelsFromBuffer expects). Same colour formula as the
-// CLI/GUI rgb555_to_rgb888 (GBA word: R = bits 10-14, G = 5-9, B = 0-4).
+// buffer of 240*160*4 bytes in memory order R,G,B,A -- what
+// Bitmap.copyPixelsFromBuffer expects for ARGB_8888. Same colour formula as
+// the CLI/GUI rgb555_to_rgb888 (GBA word: R = bits 0-4, G = 5-9, B = 10-14).
 JNIEXPORT void JNICALL
 Java_net_compuai_gba_NativeLib_nativeConvertFrame(JNIEnv* env, jclass,
                                                   jlong jhandle, jobject dst) {
@@ -57,12 +57,13 @@ Java_net_compuai_gba_NativeLib_nativeConvertFrame(JNIEnv* env, jclass,
     const size_t n = static_cast<size_t>(w) * h;
     for (size_t i = 0; i < n; i++) {
         const uint32_t v = fb[i];
-        const uint32_t r5 = (v >> 10) & 0x1Fu;
+        // GBA colour word (GBATEK): R = bits 0-4, G = bits 5-9, B = bits 10-14.
+        const uint32_t r5 = v & 0x1Fu;
         const uint32_t g5 = (v >> 5) & 0x1Fu;
-        const uint32_t b5 = v & 0x1Fu;
-        base[4 * i + 0] = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
+        const uint32_t b5 = (v >> 10) & 0x1Fu;
+        base[4 * i + 0] = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
         base[4 * i + 1] = static_cast<uint8_t>((g5 << 3) | (g5 >> 2));
-        base[4 * i + 2] = static_cast<uint8_t>((r5 << 3) | (r5 >> 2));
+        base[4 * i + 2] = static_cast<uint8_t>((b5 << 3) | (b5 >> 2));
         base[4 * i + 3] = 0xFFu;
     }
 }

@@ -87,6 +87,11 @@ struct Cpu {
     // Native SWI #6 (Div) service -- see cpu.cpp. Invoked from the SWI trap
     // paths (ARM + Thumb) when the SWI number is 6 (BIOS-less bridge).
     void svcDiv();
+    // HLE BIOS: native SWI service run at trap time (bios_hle.cpp).
+    void hleSwi(uint32_t n, uint32_t swiAddr);
+    // HLE IntrWait retry marker: address of the SWI being re-executed after a
+    // halted wait (so the retry does not discard the flag that ended the wait).
+    uint32_t hleWaitAddr = 0xFFFFFFFFu;
 
     // CPSR condition-flag helpers.
     bool flagN() const { return (cpsr >> 31) & 1; }

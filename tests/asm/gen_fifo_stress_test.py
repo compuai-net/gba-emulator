@@ -95,7 +95,7 @@ def build_asm():
     a("    orr  r1, r1, #0xA4            @ 0x040000A4 = FIFO_B port")
     a("    str  r1, [r9, #4]             @ DAD1 = FIFO_B (dest FIXED)")
     a("    mov  r1, #3")
-    a("    strh r1, [r9, #8]             @ CNT_L1 = 3 -> 4 x 32-bit = 16 bytes")
+    a("    strh r1, [r9, #8]             @ CNT_L1 ignored for FIFO DMA: 4 x 32-bit")
     # ---- iteration counter (trace-pinned progress) -------------------------
     a("    mov  r6, #0                   @ iter = 0")
     a("    str  r6, [r4]                 @ counter = 0")

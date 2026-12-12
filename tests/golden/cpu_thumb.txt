@@ -7,6 +7,22 @@
 [cpu-thumb] sub_imm                PASS  (1/1 asserts)
 [cpu-thumb] add_reg                PASS  (1/1 asserts)
 [cpu-thumb] sub_reg                PASS  (1/1 asserts)
+[cpu-thumb] add3_reg               PASS  (2/2 asserts)
+[cpu-thumb] sub3_reg               PASS  (2/2 asserts)
+[cpu-thumb] add3_imm_mov           PASS  (2/2 asserts)
+[cpu-thumb] sub3_imm               PASS  (2/2 asserts)
+[cpu-thumb] add_imm_carry          PASS  (3/3 asserts)
+[cpu-thumb] lsr_32                 PASS  (3/3 asserts)
+[cpu-thumb] asr_32                 PASS  (2/2 asserts)
+[cpu-thumb] hi_cmp                 PASS  (2/2 asserts)
+[cpu-thumb] hi_mov_h1              PASS  (2/2 asserts)
+[cpu-thumb] mov_pc_lr              PASS  (1/1 asserts)
+[cpu-thumb] strh_reg               PASS  (1/1 asserts)
+[cpu-thumb] strb_imm_off           PASS  (2/2 asserts)
+[cpu-thumb] ldrh_imm_off           PASS  (1/1 asserts)
+[cpu-thumb] add_sp_rel             PASS  (1/1 asserts)
+[cpu-thumb] add_pc_rel             PASS  (1/1 asserts)
+[cpu-thumb] ldmia_rn_in            PASS  (2/2 asserts)
 [cpu-thumb] neg_misc               PASS  (1/1 asserts)
 [cpu-thumb] and_misc               PASS  (1/1 asserts)
 [cpu-thumb] eor_misc               PASS  (1/1 asserts)
@@ -35,6 +51,7 @@
 [cpu-thumb] b_fwd                  PASS  (1/1 asserts)
 [cpu-thumb] bl_fwd                 PASS  (2/2 asserts)
 [cpu-thumb] blx_imm                PASS  (2/2 asserts)
+[cpu-thumb] bl_bx_lr               PASS  (2/2 asserts)
 [cpu-thumb] pop_pc                 PASS  (3/3 asserts)
 [cpu-thumb] push_lr_pop_pc         PASS  (3/3 asserts)
 [cpu-thumb] hand_bx                PASS  (detail=42000077)
@@ -44,5 +61,5 @@
 [cpu-thumb] hand_svc_div_arm       PASS  (detail=00130208)
 [cpu-thumb] hand_svc_div_thumb     PASS  (detail=03fffffd)
 [cpu-thumb] hand_svc_noop          PASS  (detail=01771234)
-[cpu-thumb] TOTAL 46/46 cases passed, 0 assert failures
-[cpu-thumb] CHECKSUM 6640d95cb7f57ad2
+[cpu-thumb] TOTAL 63/63 cases passed, 0 assert failures
+[cpu-thumb] CHECKSUM 7087be1337a1d5fd

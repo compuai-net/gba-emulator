@@ -34,12 +34,12 @@ static void usage() {
 }
 
 // RGB555 (GBA framebuffer/palette word) -> RGB888 triple.
-// The GBA stores 15-bit colour as B in bits 0-4, G in bits 5-9, R in bits 10-14
-// (blue = 0x001F, green = 0x03E0, red = 0x7C00).
+// The GBA stores 15-bit colour as R in bits 0-4, G in bits 5-9, B in bits 10-14
+// (red = 0x001F, green = 0x03E0, blue = 0x7C00), matching Ppu::applyFade.
 static inline void rgb555_to_rgb888(uint32_t v, uint8_t* dst) {
-    uint32_t r5 = (v >> 10) & 0x1Fu;
+    uint32_t r5 = v & 0x1Fu;
     uint32_t g5 = (v >> 5) & 0x1Fu;
-    uint32_t b5 = v & 0x1Fu;
+    uint32_t b5 = (v >> 10) & 0x1Fu;
     dst[0] = (uint8_t)((r5 << 3) | (r5 >> 2));
     dst[1] = (uint8_t)((g5 << 3) | (g5 >> 2));
     dst[2] = (uint8_t)((b5 << 3) | (b5 >> 2));

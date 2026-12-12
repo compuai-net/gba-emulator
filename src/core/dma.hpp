@@ -9,7 +9,8 @@
 // title screen") therefore cannot be met without at least this engine.
 //
 // Modeled (GBATEK "DMA Transfer Channels"):
-//   - 4 channels: SAD/DAD word regs, CNT_L word count (transfers = CNT_L+1),
+//   - 4 channels: SAD/DAD word regs, CNT_L unit count (0 = maximum: 0x4000
+//     for DMA0-2, 0x10000 for DMA3; GBATEK -- it used to be CNT_L+1),
 //     CNT_H control: dest ctrl (5-6), src ctrl (7-8), repeat (9), 32-bit (10),
 //     start timing (12-13: immediate/VBlank/HBlank/special), IRQ-on-end (14),
 //     enable (15).
@@ -35,7 +36,7 @@ class Bus;
 struct DmaChannel {
     uint32_t sad = 0;      // source address (word reg)
     uint32_t dad = 0;      // dest address (word reg)
-    uint16_t cntL = 0;     // word count (transfers = cntL + 1)
+    uint16_t cntL = 0;     // unit count (0 = channel maximum)
     uint16_t cntH = 0;     // control
     bool     queued = false;  // waiting for a VBlank/HBlank event
 
@@ -47,7 +48,13 @@ struct DmaChannel {
     int      destCtrl()   const { return (cntH >> 5) & 3; }   // 0 inc,1 dec,2 fixed,3 inc+reload
     int      srcCtrl()    const { return (cntH >> 7) & 3; }   // 0 inc,1 dec,2 fixed,3 prohibited
     uint32_t unitSize()   const { return word32() ? 4 : 2; }
-    uint32_t transfers()  const { return (uint32_t)cntL + 1; }
+    // GBATEK: CNT_L is the number of units (14 bits on DMA0-2, 16 on DMA3);
+    // 0 means the maximum. The former `cntL + 1` copied one unit too many
+    // (e.g. a 0x100-word OAM upload spilled into OAM entry 0 via the mirror).
+    uint32_t transfers(int ch) const {
+        uint32_t n = (ch == 3) ? cntL : (cntL & 0x3FFFu);
+        return n ? n : ((ch == 3) ? 0x10000u : 0x4000u);
+    }
 };
 
 class Dma {

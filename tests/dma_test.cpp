@@ -34,7 +34,7 @@ static const uint16_t H_ENABLE  = 0x8000;
 static void arm(Bus& bus, uint32_t src, uint32_t dst, uint32_t transfers, uint16_t cntH) {
     bus.write32(SAD3, src, 0);
     bus.write32(DAD3, dst, 0);
-    bus.write16(CNTL3, (uint16_t)(transfers - 1), 0);
+    bus.write16(CNTL3, (uint16_t)transfers, 0);   // GBATEK: CNT_L = unit count
     bus.write16(CNTH3, cntH, 0);
 }
 
@@ -53,17 +53,20 @@ static void test_spongebob_straddle() {
     // SpongeBob's boot stub writes CNT_L+CNT_H in ONE word store:
     //   0x40000DC <- 0x8400_00xx  (cntH=0x8400: 32-bit+enable, cntL=xx)
     Bus bus;
-    for (int i = 0; i < 8; i++) bus.write32(0x02000000u + 4u * i, 0x11110000u + i, 0);
+    for (int i = 0; i < 9; i++) bus.write32(0x02000000u + 4u * i, 0x11110000u + i, 0);
     bus.write32(SAD3, 0x02000000u, 0);
     bus.write32(DAD3, 0x03000000u, 0);
-    bus.write32(CNTL3, 0x84000007u, 0);   // cntL=7 -> 8 transfers, cntH=0x8400
+    bus.write32(CNTL3, 0x84000008u, 0);   // cntL=8 -> 8 transfers, cntH=0x8400
     bool ok = true;
     for (int i = 0; i < 8; i++)
         if (bus.read32(0x03000000u + 4u * i, 0) != 0x11110000u + i) ok = false;
     CHECK(ok, "straddling word write arms+runs 32-bit immediate");
-    // Decode check: cntL=7 survived; CNT_H bit10 (32-bit) set. The enable bit
+    // Regression: exactly CNT_L units -- the 9th word must stay untouched
+    // (CNT_L+1 overran OAM by one word in SpongeBob, clobbering sprite 0).
+    CHECK(bus.read32(0x03000000u + 4u * 8, 0) == 0, "no extra unit past CNT_L");
+    // Decode check: cntL=8 survived; CNT_H bit10 (32-bit) set. The enable bit
     // (15) auto-clears after the immediate transfer completes (GBATEK).
-    CHECK(bus.dma().channel(3).cntL == 7 &&
+    CHECK(bus.dma().channel(3).cntL == 8 &&
           (bus.dma().channel(3).cntH & H_32BIT) != 0,
           "CNT_L/CNT_H decode from straddling write");
 }
@@ -227,8 +230,8 @@ static void test_mmio_readback_live() {
     arm(bus, 0x02000100u, 0x03007600u, 9, H_ENABLE | H_32BIT | H_T_SPECIAL);
     CHECK(bus.read32(SAD3, 0) == 0x02000100u, "SAD read-back (word)");
     CHECK(bus.read32(DAD3, 0) == 0x03007600u, "DAD read-back (word)");
-    CHECK(bus.read16(CNTL3, 0) == 8, "CNT_L read-back (half)");
-    CHECK(bus.read8(CNTL3, 0) == 8, "CNT_L read-back (byte low)");
+    CHECK(bus.read16(CNTL3, 0) == 9, "CNT_L read-back (half)");
+    CHECK(bus.read8(CNTL3, 0) == 9, "CNT_L read-back (byte low)");
     CHECK(bus.read8(CNTL3 + 1, 0) == 0, "CNT_L read-back (byte high)");
     // CNT_H byte reads: the busy bit (15) lives in the high byte.
     CHECK((bus.read8(CNTH3 + 1, 0) & 0x80) != 0, "CNT_H high byte: busy set while queued");

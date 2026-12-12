@@ -61,7 +61,7 @@ esac
 
 # ---- 1) compile the GBA core (untouched sources) ----
 rm -rf "$B/native-$ABI"; mkdir -p "$B/native-$ABI"
-CORE_SRC="apu bus cart_save cpu dma gba gba_api machine mmio ppu savestate timers"
+CORE_SRC="apu bios_hle bus cart_save cpu dma gba gba_api machine mmio ppu savestate timers"
 for f in $CORE_SRC; do
     $CLANG -target $TARGET --sysroot=$SYSROOT -fPIC -O2 -std=c++17 -w \
         -I$ROOT/include -I$ROOT/src -I$ROOT/src/core \

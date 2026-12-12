@@ -6,9 +6,9 @@ round-trip", "EEPROM save -> restart -> load".  Each ROM exercises one save
 media end-to-end and paints a Mode-3 result banner:
 
   * GREEN  (0x03E0) : wrote + verified the pattern this run  ("SAVE OK")
-  * BLUE   (0x001F) : pattern already present from a previous run's .sav
+  * BLUE   (0x7C00) : pattern already present from a previous run's .sav
                       ("PERSIST") -- only reachable when a .sav was loaded
-  * RED    (0x7C00) : verification failed
+  * RED    (0x001F) : verification failed
 
 Below the banner, eight 30x60 bars show the 8-byte pattern as RGB555 colours.
 
@@ -36,9 +36,9 @@ BAROFT   = 0x810          # 8 bar colours (RGB555 halfwords)
 PATTERN = [3, 20, 37, 54, 71, 88, 105, 122]
 def bar_color(b):
     r5 = b & 0x1F; g5 = (b >> 3) & 0x1F; b5 = (b >> 1) & 0x1F
-    return b5 | (g5 << 5) | (r5 << 10)  # BGR555 packing
+    return r5 | (g5 << 5) | (b5 << 10)
 BARCOLORS = [bar_color(b) for b in PATTERN]
-GREEN, RED, BLUE = 0x03E0, 0x7C00, 0x001F  # GBATEK BGR555: R=bits10-14, B=bits0-4
+GREEN, RED, BLUE = 0x03E0, 0x001F, 0x7C00
 
 def rol32(v, r):
     return ((v << r) | (v >> (32 - r))) & 0xFFFFFFFF if r else v & 0xFFFFFFFF
@@ -187,7 +187,7 @@ SRAM_CODE = """
     add r10, r10, #1
     cmp r10, #8
     blt .Lchk
-    mov r4, #0x001F
+    mov r4, #0x7C00
     b .Ldraw
 .Lwrite:
     @ CARTCNT = 1 (unlock; emulator-only control, plan Step 11)
@@ -215,7 +215,7 @@ SRAM_CODE = """
     blt .Lvfy
     b .Ldraw
 .Lfail:
-    mov r4, #0x7C00
+    mov r4, #0x001F
     b .Ldraw
 """
 
@@ -231,7 +231,7 @@ FLASH_CODE = """
     add r10, r10, #1
     cmp r10, #8
     blt .Lchk
-    mov r4, #0x001F
+    mov r4, #0x7C00
     b .Ldraw
 .Lwrite:
     @ chip erase: AA/55/80 + AA/55/10
@@ -250,7 +250,7 @@ FLASH_CODE = """
     sub r2, r2, #1
     cmp r2, #0
     bne .Lpoll
-    mov r4, #0x7C00
+    mov r4, #0x001F
     b .Ldraw
 .Leraseok:
     @ program 8 bytes (one CFI byte-write per byte)
@@ -277,7 +277,7 @@ FLASH_CODE = """
     blt .Lvfy
     b .Ldraw
 .Lfail:
-    mov r4, #0x7C00
+    mov r4, #0x001F
     b .Ldraw
 .Lunlock:
 unlock:
@@ -350,7 +350,7 @@ EEPROM_CODE = """
     add r10, r10, #1
     cmp r10, #8
     blt .Lv
-    mov r4, #0x001F
+    mov r4, #0x7C00
     b .Ldraw
 .Lfail:
     @ write path: build write bitstream (row 0, pattern MSB-first) + DMA3 + verify
@@ -403,7 +403,7 @@ EEPROM_CODE = """
     sub r2, r2, #1
     cmp r2, #0
     bne .Lpoll
-    mov r4, #0x7C00
+    mov r4, #0x001F
     b .Ldraw
 .Lready:
     @ re-read + verify
@@ -448,7 +448,7 @@ EEPROM_CODE = """
     blt .Lv2
     b .Ldraw
 .Lfail2:
-    mov r4, #0x7C00
+    mov r4, #0x001F
     b .Ldraw
 
 @ --- helpers (r9 = EEPWIN 0x0DFFFF00 set by caller; r11 = out ptr) ---
@@ -465,8 +465,7 @@ dma3:
     add r3, r3, #4
     str r1, [r3]
     add r3, r3, #4
-    sub r2, r2, #1
-    strh r2, [r3]
+    strh r2, [r3]                 @ CNT_L = transfers (0 would mean max)
     add r3, r3, #2
     mov r2, #0x8000
     strh r2, [r3]
