@@ -54,6 +54,14 @@ public:
     // Route a Bus MMIO write inside 0x40000B0..0x40000DF (the registry has
     // already stored the bytes; this decodes the register and arms/runs).
     void onWrite(uint32_t addr, uint32_t val, uint8_t size);
+    // Route a Bus MMIO read inside 0x40000B0..0x40000DF.  Returns the LIVE
+    // register state: runChannel clears the enable (busy) bit in the channel
+    // struct when a deferred transfer completes, and a read-back of CNT_H
+    // must show that (GBATEK).  The MMIO registry copy is stale by design
+    // (it only ever holds the last written bytes), so polling the busy bit
+    // -- the classic "wait for DMA done" loop -- requires this path.
+    // Step 10c: the FIFO-stress ROM's poll loop depends on it.
+    uint32_t onRead(uint32_t addr, uint8_t size);
     // Ppu events for deferred transfers.
     void signalVBlank();
     void signalHBlank();

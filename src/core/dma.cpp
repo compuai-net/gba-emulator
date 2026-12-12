@@ -102,6 +102,25 @@ void Dma::triggerSpecial() {
             runChannel(c);
 }
 
+uint32_t Dma::onRead(uint32_t a, uint8_t size) {
+    if (a < kDmaBase || a >= kDmaBase + kDmaSpan) return 0;
+    uint32_t v = 0;
+    for (uint8_t i = 0; i < size; i++) {
+        const uint32_t ai = a + i;
+        if (ai >= kDmaBase + kDmaSpan) break;   // straddle past the window
+        const int ch = (int)((ai - kDmaBase) / 12u);
+        const uint32_t off = (ai - kDmaBase) - (uint32_t)ch * 12u;
+        const DmaChannel& d = ch_[ch];
+        uint32_t byte;
+        if (off < 4)       byte = (d.sad  >> (8 * off)) & 0xFFu;
+        else if (off < 8)  byte = (d.dad  >> (8 * (off - 4))) & 0xFFu;
+        else if (off < 10) byte = (d.cntL >> (8 * (off - 8))) & 0xFFu;
+        else               byte = (d.cntH >> (8 * (off - 10))) & 0xFFu;
+        v |= byte << (8 * i);
+    }
+    return v;
+}
+
 void Dma::drain(uint32_t addr) {
     for (int c = 0; c < 4; c++) {
         const DmaChannel& d = ch_[c];

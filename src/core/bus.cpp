@@ -64,6 +64,7 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
         // Step 06: the timer window is owned by the Timers block (live counters).
         if (a >= 0x04000100u && a < 0x04000110u) v = timers_.onRead(a, 4);
         else if (apu_ && a >= 0x04000060u && a < 0x040000B0u) v = apu_->onRead(a, 4);  // Step 10
+        else if (a >= 0x040000B0u && a < 0x040000E0u) v = dma_.onRead(a, 4);  // Step 10c: live DMA regs (busy bit)
         else mmio_.read(a, 4, &v);
     } else if (IS_PALETTE) {
         v = palette_[(a & 0x3FE) >> 1];
@@ -115,6 +116,8 @@ uint16_t Bus::read16(uint32_t a, uint32_t pc, bool trace) {
             v = (uint16_t)timers_.onRead(a, 2);           // Step 06: live counters
         } else if (apu_ && a >= 0x04000060u && a < 0x040000B0u) {
             v = (uint16_t)apu_->onRead(a, 2);             // Step 10: sound MMIO
+        } else if (a >= 0x040000B0u && a < 0x040000E0u) {
+            v = (uint16_t)dma_.onRead(a, 2);              // Step 10c: live DMA regs
         } else {
             uint32_t t = 0; mmio_.read(a, 2, &t); v = (uint16_t)t;
         }
@@ -155,6 +158,8 @@ uint8_t Bus::read8(uint32_t a, uint32_t pc, bool trace) {
             v = (uint8_t)timers_.onRead(a, 1);            // Step 06: live counters
         } else if (apu_ && a >= 0x04000060u && a < 0x040000B0u) {
             v = (uint8_t)apu_->onRead(a, 1);              // Step 10: sound MMIO
+        } else if (a >= 0x040000B0u && a < 0x040000E0u) {
+            v = (uint8_t)dma_.onRead(a, 1);               // Step 10c: live DMA regs
         } else {
             uint32_t t = 0; mmio_.read(a, 1, &t); v = (uint8_t)t;
         }

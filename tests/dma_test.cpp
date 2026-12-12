@@ -190,6 +190,52 @@ static void test_special_repeat_fixed_port() {
     CHECK(bus.read32(0x03007200u, 0) == 0xBBBB0003u, "repeat: re-runs on next trigger");
 }
 
+// Step 10c regression: reads inside the DMA window must return LIVE register
+// state.  runChannel clears the enable (busy) bit in the channel struct when
+// a transfer completes; the MMIO registry copy is stale by construction (it
+// only ever holds the last written bytes).  Games that poll "DMA done?" via
+// CNT_H bit 15 -- and the Step 10c FIFO-stress ROM's poll loop in particular
+// -- depend on observing the cleared busy bit through the Bus.
+static void test_mmio_readback_live() {
+    Bus bus;
+    for (int i = 0; i < 4; i++) bus.write32(0x02000000u + 4u * i, 0x77770000u + i, 0);
+
+    // 1. Immediate: runs on the 0->1 enable edge; read-back must show busy cleared.
+    arm(bus, 0x02000000u, 0x03007300u, 4, H_ENABLE | H_32BIT);
+    CHECK(bus.read32(0x03007300u, 0) == 0x77770000u, "readback: immediate copy landed");
+    uint16_t h = bus.read16(CNTH3, 0);
+    CHECK((h & H_ENABLE) == 0, "immediate: CNT_H read-back shows busy cleared");
+    CHECK((h & H_32BIT) != 0, "immediate: CNT_H read-back keeps other bits");
+
+    // 2. Special timing: queued -> triggerSpecial -> busy cleared on read-back.
+    arm(bus, 0x02000000u, 0x03007400u, 4,
+        H_ENABLE | H_32BIT | H_T_SPECIAL | (uint16_t)(2 << 5));
+    h = bus.read16(CNTH3, 0);
+    CHECK((h & H_ENABLE) != 0, "special: busy still set while queued");
+    bus.dma().triggerSpecial();
+    h = bus.read16(CNTH3, 0);
+    CHECK((h & H_ENABLE) == 0, "special: CNT_H read-back shows busy cleared after run");
+    CHECK((h & H_T_SPECIAL) == H_T_SPECIAL, "special: timing bits survive read-back");
+
+    // 3. Repeat: enable stays set (re-armed) -- read-back must reflect that.
+    arm(bus, 0x02000000u, 0x03007500u, 4, H_ENABLE | H_REPEAT | H_32BIT | H_T_SPECIAL);
+    bus.dma().triggerSpecial();
+    h = bus.read16(CNTH3, 0);
+    CHECK((h & H_ENABLE) != 0, "repeat: busy stays set in read-back (re-armed)");
+
+    // 4. SAD/DAD/CNT_L read back the programmed values (word/half/byte sizes).
+    arm(bus, 0x02000100u, 0x03007600u, 9, H_ENABLE | H_32BIT | H_T_SPECIAL);
+    CHECK(bus.read32(SAD3, 0) == 0x02000100u, "SAD read-back (word)");
+    CHECK(bus.read32(DAD3, 0) == 0x03007600u, "DAD read-back (word)");
+    CHECK(bus.read16(CNTL3, 0) == 8, "CNT_L read-back (half)");
+    CHECK(bus.read8(CNTL3, 0) == 8, "CNT_L read-back (byte low)");
+    CHECK(bus.read8(CNTL3 + 1, 0) == 0, "CNT_L read-back (byte high)");
+    // CNT_H byte reads: the busy bit (15) lives in the high byte.
+    CHECK((bus.read8(CNTH3 + 1, 0) & 0x80) != 0, "CNT_H high byte: busy set while queued");
+    bus.dma().triggerSpecial();
+    CHECK((bus.read8(CNTH3 + 1, 0) & 0x80) == 0, "CNT_H high byte: busy cleared after run");
+}
+
 int main() {
     test_immediate_32();
     test_spongebob_straddle();
@@ -201,6 +247,7 @@ int main() {
     test_addr_modes();
     test_special_timing();
     test_special_repeat_fixed_port();
+    test_mmio_readback_live();
     std::printf("dma_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures != 0;
 }
