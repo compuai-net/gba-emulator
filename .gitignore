@@ -7,3 +7,5 @@ __pycache__/
 *.gba.sav
 build-rel/
 build-gui/
+build-release/
+build-win/
