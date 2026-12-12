@@ -6,7 +6,12 @@ User writes German; replies in German. Standing instruction: keep WORKSTATE / PR
 and committed ("Continue and make checkpoints"). Finish a step before stopping.
 
 ## Current status
-Step 06 IN PROGRESS — acceptances (a) and (b) DONE and golden-verified; (c) SpongeBob title still BLOCKED. IRQ-storm bug FIXED (native SWI #6 Div + SWI-vector correction; A/B-proven) — see "Step 06 SWI/Div fix" below.
+Step 06 IN PROGRESS — acceptances (a) and (b) DONE and golden-verified; (c) SpongeBob title still BLOCKED.
+IRQ-storm bug FIXED (native SWI #6 Div + SWI-vector correction; A/B-proven). **NEW (this commit): SWI/LR-clobber
+fix** — per-mode r14 (LR) banking + non-SVC boot mode; the retail `bl wrapper; swi; mov pc,lr` BIOS-call pattern
+no longer loops (see "Step 06 SWI/LR-clobber fix" below). SpongeBob now runs real IWRAM code (VRAM clear, DMA2
+audio re-arm) instead of freezing in the SWI wrapper — but the title is STILL not rendered (parked in the
+loading/audio state machine; needs Step 10 APU completion or deep RE).
 Full suite green: unit 85/85 (64 + 21 new timer checks), ARM 56/56 (45 + 11 halfword/signed-family
 cases), Thumb 43/43, PPU 44/44, DMA 20/20; dummy/mode3/scroll goldens byte-identical across separate
 process runs (`bash scripts/run-tests.sh` → EXIT=0, "all ROMs OK (golden-verified)").
@@ -35,10 +40,12 @@ re-recorded (56 cases, checksum 6f9a221054d99193). dummy/mode3 goldens reproduce
 (re-record produced no diff — the earlier "DIFFERS" alarm was a harness-invocation artifact: the
 deadbeef trace lines come from --dump-ewram, which run-tests.sh passes and my manual run did not).
 
-SpongeBob (acceptance (c)) still BLOCKED: the timer fix (d7846b1) got it out of the old HALT loop — it
-now boots far (VRAM clear, palette, DISPCNT Mode 4, ~196 KB EWRAM decompress, audio-FIFO DMA feed) —
-but the title does NOT render after 30 000 frames (~500 s): the ROM is parked in a loading/audio state
-machine (see "SpongeBob boot state"). Rendering it needs the APU (Step 10) or deep RE.
+SpongeBob (acceptance (c)) still BLOCKED: the timer fix (d7846b1) got it out of the old HALT loop and the
+SWI/LR-clobber fix (this commit) got it out of the `bl wrapper; swi; mov pc,lr` BIOS-call loop — it now boots
+far (VRAM clear, palette, DISPCNT, ~196 KB EWRAM decompress) AND runs its IWRAM audio driver (DMA2CNT_H
+0xb640/0x0 re-arm loop, sound-FIFO feed) — but the title still does NOT render: the ROM is parked in a
+loading/audio state machine (see "SpongeBob boot state"). Rendering it needs the APU (Step 10) finished or
+deep RE of the audio/loading driver.
 
 ## Done (verified)
 - Step 01 (1918407): skeleton, CMake/Ninja, targets, Bus routing, dummy ROM, run-tests.sh.
@@ -181,6 +188,39 @@ corruption) but the commercial title still does NOT render — 100% white frameb
 1200 frames (~20 s). It remains parked in the loading/audio state machine; unblocking (c)
 needs the APU (Step 10) audio-sample feed. The storm fix was necessary (clean boot) but not
 sufficient for (c).
+
+### Step 06 SWI/LR-clobber fix + non-SVC boot mode (DONE, verified 2026-12-12)
+**ROOT CAUSE (SpongeBob title freeze #2):** the retail BIOS-call wrapper
+`bl 0x3004d40; ...(0x3004d40): swi #6; mov pc, lr` loops forever when the game boots in
+SVC mode. `bl` sets LR_svc = return-addr; the SWI (also SVC) overwrites LR_svc with the
+SWI's own return-addr -> `mov pc, lr` branches back into the wrapper -> infinite loop.
+The Steps 04/05 CPU harnesses never hit this because they run main code in USER mode
+(SWI crosses USER->SVC, so the link survives).
+
+**FIX (src/core/cpu.cpp + cpu.hpp):**
+1. Per-mode r14 (LR) bank `r14Bank[6]` + `switchMode()`: every mode change banks the
+   outgoing LR and loads the incoming mode's LR. r13 (SP) deliberately NOT banked
+   (enterException never writes it; a single SP is correct for this BIOS-less design;
+   per-mode stacks are Step 13 real-BIOS scope). enterException / restoreCpsrOnReturn
+   now route through switchMode / bank-restore.
+2. Boot mode SVC (0x13) -> USER (0x10) (+ IRQ/FIQ masked), env-overridable via
+   GBA_BOOT_MODE for A/B testing. Matches the CPU harnesses' USER-mode design and lets
+   the SWI cross modes so the banked LR_usr survives.
+
+**VERIFY:** full suite green (`scripts/run-tests.sh` EXIT=0): unit 85/85, cpu_arm +
+cpu_thumb goldens byte-identical (those tests set cpsr manually -> banking is
+transparent), PPU 44/44, DMA 20/20, APU 27/27, dummy/mode3/scroll goldens byte-identical
+(the trace captures only MEM events, no cpsr -> the boot-mode change is golden-safe).
+
+**SPONGEBOB EFFECT:** the SWI-wrapper loop is GONE (0x3004d40 refs: thousands -> 3). The
+game now runs real IWRAM code: VRAM clear (0x5000000=0xffffffff), DMA2/DMA3 setup, and its
+audio driver (DMA2CNT_H 0xb640/0x0 re-arm loop over an IWRAM ring buffer at
+0x3007f5c-0x3007f78; sound FIFO 0x40000a0 still untouched -> DMA2 not delivering yet).
+Render changes from 100%-white to a mauve backdrop with partial white shapes
+(/workspace/sponge_user.png) — the game paints further but is STILL parked in the
+loading/audio state machine; the full title is NOT yet reached. Env-gated diagnostic
+scaffolding kept (off by default, golden-safe): GBA_TRACE_INSTR (full instruction trace)
++ GBA_HEARTBEAT (periodic PC/sp print) in gba.cpp.
 
 ## Facts
 - Correct GBA map: EWRAM 0x02000000 (256K), IWRAM 0x03000000 (32K), IO 0x04000000, Palette 0x05000000,

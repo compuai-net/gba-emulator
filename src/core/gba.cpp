@@ -7,6 +7,7 @@
 #include "audio.hpp"
 #include "apu.hpp"    // Step 10: APU (sound FIFO + direct-sound playback)
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 namespace gba {
@@ -18,6 +19,15 @@ static constexpr int FB_W = 240, FB_H = 160;
 static std::string baseName(const std::string& p) {
     size_t slash = p.find_last_of('/');
     return slash == std::string::npos ? p : p.substr(slash + 1);
+}
+
+// Diagnostic: optional full instruction trace, gated by the environment
+// variable GBA_TRACE_INSTR=<path>. Off by default, so the golden test traces
+// (which use --trace) are byte-identical. Each line: PC, CPSR, r0..r15.
+static TraceSink* s_instrSink = nullptr;
+static void instrTraceCb(uint32_t pc, uint32_t raw, const uint32_t* r, uint32_t cpsr) {
+    (void)raw;
+    if (s_instrSink) s_instrSink->instr(pc, false, cpsr, r);
 }
 
 int gba_run(const Config& cfg, Result& res) {
@@ -99,12 +109,38 @@ int gba_run(const Config& cfg, Result& res) {
     // waiting for its first VBlank handler. BIOS-less hand-off must match.
     cpu.cpsr &= ~0x80u;                  // unmask IRQs at the BIOS-less hand-off
 
+    // Diagnostic: optional instruction trace (env-gated; golden-safe).
+    {
+        const char* ipath = std::getenv("GBA_TRACE_INSTR");
+        if (ipath && *ipath) {
+            static TraceSink sink;
+            TraceInfo ti; ti.romName = baseName(cfg.romPath); ti.frames = cfg.frames;
+            if (sink.open(ipath, ti)) { s_instrSink = &sink; cpu.traceInstr = instrTraceCb; }
+        }
+    }
+
+    // Diagnostic heartbeat (env-gated, golden-safe): GBA_HEARTBEAT=<every N
+    // cycles> prints PC / stub-residency / r0 / r1 / sp so a long run can be
+    // watched for progress vs. a stuck decompressor without a giant trace.
+    const char* hb_env = std::getenv("GBA_HEARTBEAT");
+    const uint64_t hb_every = (hb_env && *hb_env) ? strtoull(hb_env, nullptr, 10) : 0;
+    uint64_t last_hb = 0;
+
     uint64_t budget = cfg.maxCycles
                     ? cfg.maxCycles
                     : (uint64_t)cfg.frames * Ppu::kFrameCycles;
     while (cpu.cycles < budget) {
         uint32_t c = cpu.step();
         if (c == 0) break;               // defensive: never spin forever
+        if (hb_every && cpu.cycles - last_hb >= hb_every) {
+            last_hb = cpu.cycles;
+            uint32_t pc = cpu.r[15] - 8;   // r[15] == fetch_addr + 8
+            bool in_stub = (pc >= 0x3000000u && pc < 0x3000400u);
+            std::fprintf(stderr,
+                "[hb] cyc=%llu pc=0x%08x stub=%d r0=0x%08x r1=0x%08x sp=0x%08x\n",
+                (unsigned long long)cpu.cycles, pc, (int)in_stub,
+                cpu.r[0], cpu.r[1], cpu.r[13]);
+        }
         ppu.step(c);
         bus.stepTimers(c);               // Step 06: timers run on the master clock
         // Audio: silence until the APU (Step 10); keep the ring drained so

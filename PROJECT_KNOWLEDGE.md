@@ -294,3 +294,29 @@ A/B PROOF (gba_cli SpongeBob trace): pre-fix HEAD 8 frames = 20,196 runaway-rang
 TITLE (06c) STILL BLOCKED: the game now boots cleanly (no IWRAM corruption) but the title is
 100% white at 1200 frames (~20 s) — parked in the loading/audio state machine; needs the
 APU (Step 10) feed. Storm fix necessary (clean boot) but not sufficient for (c). Next: Step 07.
+
+### Step 06 — SpongeBob SWI/LR-clobber fix + non-SVC boot mode (DONE, verified 2026-12-12)
+**Second SpongeBob freeze, root-caused + fixed.** After the IRQ-storm fix the game booted
+cleanly but the title never rendered. Trace showed the retail BIOS-call wrapper
+`bl 0x3004d40; (0x3004d40:) swi #6; mov pc, lr` executing thousands of times per frame:
+with the game in **SVC mode**, `bl` sets LR_svc, then the SWI (also SVC) overwrites LR_svc
+with its own return addr, so `mov pc, lr` re-enters the wrapper forever.
+
+**Fix (cpu.cpp/cpu.hpp):** (1) per-mode **r14 (LR) bank** `r14Bank[6]` + `switchMode()` —
+every mode change banks the outgoing LR / loads the incoming one; r13 (SP) intentionally
+left single (enterException never writes it; per-mode stacks = Step 13 scope).
+(2) **boot mode SVC(0x13) -> USER(0x10)** (+IRQ/FIQ masked; `GBA_BOOT_MODE` env override
+for A/B), matching the CPU harnesses' USER-mode main code so the SWI crosses modes and the
+banked LR_usr survives.
+
+**Verified:** run-tests.sh EXIT=0 — cpu_arm/cpu_thumb goldens byte-identical (they set cpsr
+manually, so banking is transparent), dummy/mode3/scroll goldens byte-identical (trace logs
+only MEM events, no cpsr, so the boot-mode change is golden-safe), PPU/DMA/APU/unit all green.
+
+**Effect on SpongeBob:** the wrapper loop is gone (0x3004d40 refs thousands -> 3). The game
+now runs real IWRAM code — VRAM clear, DMA2/DMA3 setup, audio driver (DMA2CNT_H 0xb640/0x0
+re-arm over an IWRAM ring at 0x3007f5c-0x3007f78). Render goes from 100%-white to a mauve
+backdrop with partial white shapes — **further, but still parked in the loading/audio state
+machine; the full title is NOT yet reached** (sound FIFO 0x40000a0 still gets 0 writes ->
+DMA2 audio not delivering; needs APU/Step 10 feed or deep RE). Env-gated diagnostics kept:
+GBA_TRACE_INSTR + GBA_HEARTBEAT (gba.cpp, off by default, golden-safe).

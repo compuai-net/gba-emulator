@@ -14,6 +14,7 @@
 // exit r[15] = next + 8. PC-reading instructions observe r[15].
 #include "cpu.hpp"
 #include <cstdint>
+#include <cstdlib>
 
 namespace gba {
 
@@ -80,7 +81,18 @@ bool Cpu::condHolds(uint32_t cond) const {
 
 void Cpu::reset(uint32_t romBase) {
     for (int i = 0; i < 16; i++) r[i] = 0;
-    cpsr = 0xD3;                 // SVC mode (0x13) + IRQ/FIQ masked (0xC0)
+    for (int i = 0; i < 6; i++) r14Bank[i] = 0;   // fresh LR banks
+    // Boot mode: the GBA BIOS hands the game a non-SVC mode so a retail
+    // `bl wrapper; swi; mov pc,lr` BIOS call does not clobber its own link
+    // register (an SVC-mode SWI would overwrite LR_svc the bl just set). The
+    // emulator's own CPU harnesses run main code in USER mode for the same
+    // reason. GBA_BOOT_MODE (hex) overrides for A/B testing; default USER.
+    uint32_t bootMode = 0x10;                     // USER (0x10) + IRQ/FIQ masked
+    if (const char* e = getenv("GBA_BOOT_MODE")) {
+        long v = strtol(e, nullptr, 0);
+        if (v >= 0 && v <= 0x1F) bootMode = (uint32_t)v;
+    }
+    cpsr = bootMode | 0xC0u;      // boot mode + IRQ/FIQ masked (0xC0)
     thumb = false;
     cycles = 0;
     r[13] = 0x03007F00u;         // sp: top of EWRAM (documented choice)
@@ -172,12 +184,24 @@ bool Cpu::pollIrq(Bus& bus) {
     return true;
 }
 
+// Swap the active processor mode, banking the outgoing mode's r14 and loading
+// the incoming mode's r14 (Step 06 fix). r13 (SP) is deliberately NOT banked:
+// enterException never writes it, so a single SP is correct for this BIOS-less
+// design. No-op when the mode is unchanged.
+void Cpu::switchMode(int newMode) {
+    int old = mode();
+    if (old == newMode) return;
+    r14Bank[bankIdx(old)] = r[14];                 // save outgoing LR
+    cpsr = (cpsr & ~0x1Fu) | (uint32_t)newMode;    // switch mode bits
+    r[14] = r14Bank[bankIdx(newMode)];             // load incoming LR
+}
+
 void Cpu::enterException(uint32_t vector, int newMode, bool setI, bool setF,
                         uint32_t retAddr) {
     uint32_t saved = cpsr;
     if (thumb) saved |= (1u << 24); else saved &= ~(1u << 24);  // T-bit convention
     spsrBank[bankIdx(newMode)] = saved;             // SPSR of the NEW mode
-    setMode(newMode);
+    switchMode(newMode);                            // bank outgoing r14 (Step 06 fix)
     cpsr &= ~(1u << 24);                             // T=0 (ARM state on entry)
     if (setI) cpsr |= 0x80u;
     if (setF) cpsr |= 0x40u;
@@ -188,6 +212,12 @@ void Cpu::enterException(uint32_t vector, int newMode, bool setI, bool setF,
 
 void Cpu::restoreCpsrOnReturn() {
     uint32_t v = spsrBank[bankIdx(mode())];
+    int target = v & 0x1F;
+    int cur = mode();
+    if (cur != target) {                            // bank exception LR back (Step 06 fix)
+        r14Bank[bankIdx(cur)] = r[14];              // save exception-mode LR
+        r[14] = r14Bank[bankIdx(target)];           // restore target-mode LR
+    }
     cpsr = v;
     thumb = (v >> 24) & 1;                           // re-sync T state
 }

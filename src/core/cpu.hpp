@@ -39,6 +39,15 @@ struct Cpu {
     // IRQ=2, SVC=3, ABT=4, UND=5. Unknown modes fall back to 0.
     static int bankIdx(int m);
     uint32_t spsrBank[6] = {};   // SPSR per banked mode (saved CPSR on entry)
+    // Step 06 fix: per-mode LR bank (r14). On real ARM every privileged mode
+    // has its own r13/r14; an exception overwrites the target mode's r14. With a
+    // single r14 a cross-mode exception clobbers the caller's link. We
+    // bank r14 (link register) only -- r13 (SP) is never written by
+    // enterException, so it stays a single register (matching this BIOS-less
+    // design; per-mode stacks are Step 13 real-BIOS scope). USR/System share
+    // slot 0. switchMode() swaps r14 in/out on every mode change.
+    uint32_t r14Bank[6] = {};
+    void switchMode(int newMode);
 
     // --- Step 05: interrupt master enable + EI delay (gboy lesson) --------
     bool ime = false;            // GBA master enable (internal; no MMIO bit)
