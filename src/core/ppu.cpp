@@ -229,10 +229,13 @@ void Ppu::renderLine(int line) {
             px[x].opaque = true; px[x].prio = 3; px[x].col = c;
         }
     } else if (mode == 4) {
-        // 8-bit bitmap, 2 frames (DISPCNT bit 4); color 0 = transparent.
+        // Mode 4 (GBATEK "Bitmap based Modes"): 240x160, 8bpp (256 colours),
+        // 2 frames selected by DISPCNT bit 4 (Frame 0 @ VRAM 0x0000, Frame 1
+        // @ 0xA000; 37.5K = 240*160 used per frame).  Line stride is 240 bytes
+        // (was wrongly 160 = mode-5 width -> diagonal smear on real games).
         uint32_t frame = ((dc >> 4) & 1u) ? 0xA000u : 0u;
         for (int x = 0; x < kScreenW; x++) {
-            uint8_t idx = vram8(frame + (uint32_t)line * 160u + (uint32_t)x);
+            uint8_t idx = vram8(frame + (uint32_t)line * 240u + (uint32_t)x);
             if (idx == 0) continue;                 // transparent -> backdrop
             px[x].opaque = true; px[x].prio = 3;
             px[x].col = pal16((uint32_t)idx * 2u);

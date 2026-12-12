@@ -226,9 +226,11 @@ static void test_objs() {
 static void test_mode45() {
     Bus bus; Ppu ppu(&bus); bus.attachPpu(&ppu);
 
-    // Mode 4: 8bpp, 160x128, colour 0 = transparent -> backdrop.
+    // Mode 4: 8bpp, 240x160 (GBATEK "Bitmap based Modes"), colour 0 =
+    // transparent -> backdrop.  Line stride is 240 bytes (SpongeBob fix:
+    // it used to be 160 = mode-5 width, smearing real mode-4 games).
     write16(bus, 0x04000000, 4, 0);
-    bus.write8(0x06000000 + 10 * 160 + 5, 3, 0);     // line 10, x=5 -> idx 3
+    bus.write8(0x06000000 + 10 * 240 + 5, 3, 0);     // line 10, x=5 -> idx 3
     pal16(bus, 3 * 2, 0x5678);
     pal16(bus, 0,     0x9999);                    // colour 0 = backdrop
     ppu.renderLineNow(10);
