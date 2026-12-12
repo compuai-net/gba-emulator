@@ -425,7 +425,14 @@ void Ppu::renderObjs(int line, int mode, const WinMask* wm, uint16_t backdrop,
         int prio = (a2 >> 10) & 3;
         int pal  = (a2 >> 12) & 0xF;
         int c256 = (a0 >> 13) & 1;
-        uint32_t tileBase = (mode <= 2) ? 0x10000u : 0x14000u;  // VRAM offset
+        // OBJ tile area (GBATEK): modes 0-2 -> 0x10000-0x17FFF (32K),
+        // modes 3-5 -> 0x14000-0x17FFF (16K, the rest is the bitmap frame).
+        // Tile fetches wrap WITHIN the area: a linear 0x14000+num*32 walked
+        // off the end of VRAM for num>=512 (verified against SpongeBob
+        // BfBB's loading screen, mode 4, OBJ tiles 776-920: the old code
+        // wrapped into the BG bitmap at 0x02580 -> striped garbage text).
+        uint32_t tileBase = (mode <= 2) ? 0x10000u : 0x14000u;
+        uint32_t tileArea = (mode <= 2) ? 0x8000u  : 0x4000u;
         uint32_t pbase = 0x200u + (c256 ? 0u : (uint32_t)pal * 32u); // palette RAM
         int py = line - y;
         int stepH = c256 ? 2 : 1;
@@ -442,8 +449,7 @@ void Ppu::renderObjs(int line, int mode, const WinMask* wm, uint16_t backdrop,
             else            tn = tile + ty * wt * stepH + tx * stepH;
             if (c256 && !mapping1D) tn &= ~1;       // 2D mapping: low bit ignored
             tn &= 0x3FF;
-            if (mode > 2 && tn < 512) continue;     // bitmap modes: tiles 0-511 ignored
-            uint32_t ta = tileBase + (uint32_t)tn * 32u;
+            uint32_t ta = tileBase + ((uint32_t)tn * 32u % tileArea);
             int lx = pxl % 8, ly = py % 8;
             if (a1 & 0x1000u) lx = 7 - lx;          // bit 12: horizontal flip
             if (a1 & 0x2000u) ly = 7 - ly;          // bit 13: vertical flip

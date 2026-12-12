@@ -112,7 +112,7 @@ int main(int argc, char** argv) {
         check(px(grabFb(g), 120, 80) == 0x0000u, "idle backdrop black");
         gba_set_key(g, GBA_KEY_A, true);
         for (int i = 0; i < 3; i++) gba_run_frame(g);
-        check(px(grabFb(g), 120, 80) == 0x001Fu, "A pressed -> red backdrop");
+        check(px(grabFb(g), 120, 80) == 0x7C00u, "A pressed -> red backdrop");  // GBATEK BGR555: R=bits10-14
         gba_set_key(g, GBA_KEY_A, false);
         gba_set_key(g, GBA_KEY_START, true);
         for (int i = 0; i < 3; i++) gba_run_frame(g);
@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
         gba_set_key(g, GBA_KEY_START, false);
         gba_set_key(g, GBA_KEY_UP | GBA_KEY_L, true);   // or-mask of two keys
         for (int i = 0; i < 3; i++) gba_run_frame(g);
-        check(px(grabFb(g), 120, 80) == 0x7C00u, "UP+L -> blue backdrop");
+        check(px(grabFb(g), 120, 80) == 0x001Fu, "UP+L -> blue backdrop");  // B=bits0-4
         gba_set_key(g, GBA_KEY_UP | GBA_KEY_L, false);
         for (int i = 0; i < 3; i++) gba_run_frame(g);
         check(px(grabFb(g), 120, 80) == 0x0000u, "released -> black again");
