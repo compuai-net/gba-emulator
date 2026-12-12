@@ -13,6 +13,7 @@
 #include "core/apu.hpp"
 #include <cstdio>
 #include <cstdint>
+#include <array>
 
 static int g_checks = 0, g_failures = 0;
 #define CHECK(cond, msg) do { g_checks++; if (!(cond)) { g_failures++; \
@@ -291,6 +292,302 @@ static void test_dma_to_fifo_playback() {
     CHECK(h.apu.fifoLevel(0) == 7, "one byte consumed");
 }
 
+
+// ============================ Step 10b: PSG channels =======================
+// GBATEK "GBA Sound Channel 1-4".  Mixer domain: each PSG channel spans
+// +/-80h of the +/-600h sum -> level 15 @ 100% PSG vol @ master vol 7 maps to
+// 128*32768/1536 = 2730 in the 16-bit WAV domain.
+
+static const uint32_t CH1_L = 0x4000060u, CH1_H = 0x4000062u, CH1_X = 0x4000064u;
+static const uint32_t CH2_L = 0x4000068u, CH2_X = 0x400006Cu;
+static const uint32_t CH3_L = 0x4000070u, CH3_H = 0x4000072u, CH3_X = 0x4000074u;
+static const uint32_t CH4_L = 0x4000078u, CH4_X = 0x400007Cu;
+static const uint32_t WAVE0  = 0x4000090u;
+
+// Master on + PSG 100% volume (SOUNDCNT_H bits 0-1 = 2) + the given
+// SOUNDCNT_L (master volume / pan).
+static void psgSetup(Harness& h, uint16_t cntL) {
+    h.bus.write16(CNT_X, 0x0080, 0);   // master on
+    h.bus.write16(CNT_L, cntL, 0);
+    h.bus.write16(CNT_H, 0x0002, 0);   // PSG volume 100%
+}
+
+// CH1: 50% duty, initial volume 15, no envelope/length.  CNT_H = (15<<12)|
+// (2<<6)|0 = 0xF080.
+static void ch1Setup50(Harness& h, uint16_t freqIdx) {
+    h.bus.write16(CH1_L, 0, 0);                          // sweep off
+    h.bus.write16(CH1_H, 0xF080, 0);                     // duty 50%, init vol 15
+    h.bus.write16(CH1_X, freqIdx, 0);                    // start (lenient model)
+}
+
+// CH1 tone: freq index 1024 -> 131072/(2048-1024) = 128 Hz -> 375 ticks per
+// period at 48 kHz.  Over 3750 ticks (10 periods) the 50%-duty square must
+// toggle ~10 times and sit high ~50% of the time, at exactly 2730 when high.
+static void test_psg_ch1_tone_duty() {
+    Harness h;
+    psgSetup(h, (7 << 4) | (1 << 12));   // master vol L=7, CH1 enabled LEFT
+    ch1Setup50(h, 1024);
+    int highs = 0, edges = 0;
+    int prev = -1;
+    for (int i = 0; i < 3750; i++) {
+        int v = h.apu.sampleTick();
+        CHECK(v == 0 || v == 2730, "CH1 50% duty @ vol 15: output is 0 or 2730");
+        if (v == 2730) { highs++; if (prev == 0) edges++; }
+        prev = v;
+    }
+    CHECK(highs > 3750 * 4 / 10 && highs < 3750 * 6 / 10,
+          "CH1 128 Hz 50% duty: ~50% high (got a fraction of 3750 ticks)");
+    CHECK(edges >= 8 && edges <= 12, "CH1 128 Hz: ~10 rising edges in 3750 ticks");
+}
+
+// Duty 25% (CNT_H duty field = 1): high window = 2/8 of the phase.
+static void test_psg_ch1_duty_25() {
+    Harness h;
+    psgSetup(h, (7 << 4) | (1 << 12));
+    h.bus.write16(CH1_L, 0, 0);
+    h.bus.write16(CH1_H, (15 << 12) | (1 << 6), 0);   // duty 25%, init vol 15
+    h.bus.write16(CH1_X, 1024, 0);
+    int highs = 0;
+    for (int i = 0; i < 3750; i++)
+        if (h.apu.sampleTick() == 2730) highs++;
+    CHECK(highs > 3750 / 8 && highs < 3750 * 2 / 5,
+          "CH1 25% duty: high fraction ~25% of 3750 ticks");
+}
+
+// CH2 tone: freq index 512 -> 131072/1536 = 85.33 Hz -> ~562 ticks/period.
+static void test_psg_ch2_tone() {
+    Harness h;
+    psgSetup(h, (7 << 4) | (2 << 12));   // CH2 enabled LEFT (bit 13)
+    h.bus.write16(CH2_L, (15 << 12) | (2 << 6), 0);   // duty 50%, init vol 15
+    h.bus.write16(CH2_X, 512, 0);
+    int highs = 0, edges = 0, prev = -1;
+    for (int i = 0; i < 5625; i++) {   // ~10 periods
+        int v = h.apu.sampleTick();
+        CHECK(v == 0 || v == 2730, "CH2: output is 0 or 2730");
+        if (v == 2730) { highs++; if (prev == 0) edges++; }
+        prev = v;
+    }
+    CHECK(highs > 5625 * 4 / 10 && highs < 5625 * 6 / 10, "CH2 85 Hz: ~50% high");
+    CHECK(edges >= 8 && edges <= 12, "CH2: ~10 rising edges in 5625 ticks");
+}
+
+// Envelope (GBATEK NRx2): step time n/64 s, direction 0=decrease.  Period 1
+// -> 64 steps/s -> a step every ~750 ticks; initial volume 15 reaches 0 after
+// 15 steps (~11.3k ticks) and the channel then falls silent.
+static void test_psg_envelope_down() {
+    Harness h;
+    psgSetup(h, (7 << 4) | (1 << 12));
+    h.bus.write16(CH1_L, 0, 0);
+    // CNT_H: init vol 15, envelope period 1, direction bit 11 = 0 (GBATEK:
+    // 0=Decrease), duty 50%
+    h.bus.write16(CH1_H, (15 << 12) | (1 << 8) | (2 << 6), 0);
+    h.bus.write16(CH1_X, 1024, 0);
+    CHECK(h.apu.sampleTick() == 2730, "envelope start: first tick high at vol 15");
+    for (int i = 0; i < 12500; i++) h.apu.sampleTick();
+    bool anySound = false;
+    for (int i = 0; i < 1000; i++)
+        if (h.apu.sampleTick() != 0) anySound = true;
+    CHECK(!anySound, "envelope (period 1, decrease, init 15) reaches silence");
+}
+
+// Length counter (GBATEK: CH1 units of (64-n)/256 s, active when the NR14
+// length flag is set).  Length 0 -> target 64 -> 64/256 s = 12000 ticks; the
+// ON flag (SOUNDCNT_X bit 0) clears when the length expires.
+static void test_psg_length_expiry() {
+    Harness h;
+    psgSetup(h, (7 << 4) | (1 << 12));
+    h.bus.write16(CH1_L, 0, 0);
+    h.bus.write16(CH1_H, (15 << 12) | (2 << 6), 0);   // duty 50%, vol 15, len 0
+    h.bus.write16(CH1_X, 0x4000 | 1024, 0);           // length flag + freq
+    CHECK((h.bus.read16(CNT_X, 0) & 1) != 0, "CH1 ON flag set while playing");
+    bool anySound = false;
+    for (int i = 0; i < 100; i++)
+        if (h.apu.sampleTick() != 0) anySound = true;
+    CHECK(anySound, "CH1 sounds before length expiry");
+    for (int i = 0; i < 12100; i++) h.apu.sampleTick();
+    bool anyAfter = false;
+    for (int i = 0; i < 200; i++)
+        if (h.apu.sampleTick() != 0) anyAfter = true;
+    CHECK(!anyAfter, "CH1 silent after length expiry (64/256 s)");
+    CHECK((h.bus.read16(CNT_X, 0) & 1) == 0, "CH1 ON flag cleared by length expiry");
+}
+
+// Frequency sweep (GBATEK NR10): X(t) = X(t-1) - X(t-1)/2^n every time x
+// 7.8 ms.  Time 1, shift 3, decrease: ~10 halvings in 3745 ticks.
+static void test_psg_ch1_sweep() {
+    Harness h;
+    psgSetup(h, (7 << 4) | (1 << 12));
+    // NR10: bits 0-2 = shift count (3), bit 3 = direction (1=decrease),
+    // bits 4-6 = sweep time (1 -> 7.8 ms period) -> 0b0001_1011 = 0x1B.
+    h.bus.write16(CH1_L, 0x1B, 0);
+    h.bus.write16(CH1_H, 0xF080, 0);
+    h.bus.write16(CH1_X, 1024, 0);
+    CHECK(h.apu.psgToneFreq(0) == 1024, "sweep start: frequency = written index");
+    for (int i = 0; i < 3745; i++) h.apu.sampleTick();   // ~10 sweep periods
+    const uint16_t f = h.apu.psgToneFreq(0);
+    CHECK(f < 512 && f > 0, "sweep decrease: frequency dropped below half");
+    // time=0 disables the sweep: frequency stays put.
+    Harness h2;
+    psgSetup(h2, (7 << 4) | (1 << 12));
+    h2.bus.write16(CH1_L, 0, 0);   // sweep time 0 = disabled
+    h2.bus.write16(CH1_H, 0xF080, 0);
+    h2.bus.write16(CH1_X, 1024, 0);
+    for (int i = 0; i < 3745; i++) h2.apu.sampleTick();
+    CHECK(h2.apu.psgToneFreq(0) == 1024, "sweep time 0: frequency unchanged");
+}
+
+// CH3 wave: Wave RAM (GBATEK 0x90-0x9F) holds 32 x 4-bit digits per bank;
+// MMIO addresses the bank that is NOT playing (NR30 bit 6).  Fill bank 0 via
+// MMIO while bank 1 is selected, then select bank 0 for playback: the F0
+// pattern (digits 15,0,15,0...) is a 512 Hz square at rate index 0
+// (2097152/2048 = 1024 digits/s).
+static void test_psg_ch3_wave() {
+    Harness h;
+    psgSetup(h, (7 << 4) | (4 << 12));   // CH3 enabled LEFT (bit 14)
+    // NR30: bank select = 1 (bit 6) -> MMIO writes bank 0; not playing yet.
+    h.bus.write16(CH3_L, 1 << 6, 0);
+    for (int i = 0; i < 16; i++)
+        h.bus.write8(WAVE0 + i, 0xF0, 0);          // digits: F,0,F,0,...
+    CHECK(h.bus.read8(WAVE0, 0) == 0xF0, "wave RAM readback via non-playing bank");
+    // NR30: play (bit 7), bank 0 (bit 6 = 0), one bank (bit 5 = 0).
+    h.bus.write16(CH3_L, 0x80, 0);
+    // NR31/NR32: volume 100% (bits 13-14 = 1), no length flag involved.
+    h.bus.write16(CH3_H, 1 << 13, 0);
+    // NR33/NR34: rate index 0 -> 1024 digits/s.
+    h.bus.write16(CH3_X, 0, 0);
+    int highs = 0, edges = 0, prev = -1;
+    for (int i = 0; i < 4690; i++) {   // 0.0977 s = 100 digits = 25 wave periods
+        int v = h.apu.sampleTick();
+        CHECK(v == 0 || v == 2730, "CH3 F0 wave: output is 0 or 2730");
+        if (v == 2730) { highs++; if (prev == 0) edges++; }
+        prev = v;
+    }
+    CHECK(highs > 4690 * 35 / 100 && highs < 4690 * 65 / 100,
+          "CH3 F0 wave: ~50% high (512 Hz square)");
+    // Frequency pin: 1024 digits/s with the F0 pattern (digits 15,0,15,0...)
+    // = a 512 Hz square -> ~50 periods -> ~50 rising edges in 4690 ticks.
+    // (Catches digit-packing errors: a mis-packed pattern would shift the
+    // wave frequency even when the high fraction stays ~50%.)
+    CHECK(edges >= 40 && edges <= 60,
+          "CH3 F0 wave: ~50 rising edges (512 Hz) in 4690 ticks");
+    // Mute (NR32 volume bits 13-14 = 0) silences the channel.
+    h.bus.write16(CH3_H, 0, 0);
+    bool any = false;
+    for (int i = 0; i < 500; i++)
+        if (h.apu.sampleTick() != 0) any = true;
+    CHECK(!any, "CH3 volume 0 (mute): silent");
+}
+
+// CH4 noise: 15-bit polynomial counter (GBATEK: X >>= 1; if carry: Out=HIGH,
+// X ^= 0x6000), initial X = 0x4000.  divR=0 (r=0.5), s=0 -> 524288 Hz ->
+// ~10.9 LFSR steps per output tick.  The stream must be deterministic and
+// must contain both levels.
+static void test_psg_ch4_noise() {
+    Harness h;
+    psgSetup(h, (7 << 4) | (8 << 12));   // CH4 enabled LEFT (bit 15)
+    h.bus.write16(CH4_L, 0xF000, 0);     // init vol 15, no envelope
+    h.bus.write16(CH4_X, 0, 0);          // 15-bit, r=0.5, s=0
+    int highs = 0, lows = 0;
+    std::array<int, 300> first{};
+    for (int i = 0; i < 1000; i++) {
+        int v = h.apu.sampleTick();
+        CHECK(v == 0 || v == 2730, "CH4 noise: output is 0 or 2730");
+        if (v == 2730) highs++; else lows++;
+        if (i < 300) first[i] = v;
+    }
+    CHECK(highs > 0 && lows > 0, "CH4 noise: both levels appear");
+    // Determinism: an identical setup reproduces the identical stream.
+    Harness h2;
+    psgSetup(h2, (7 << 4) | (8 << 12));
+    h2.bus.write16(CH4_L, 0xF000, 0);
+    h2.bus.write16(CH4_X, 0, 0);
+    bool same = true;
+    for (int i = 0; i < 300; i++)
+        if (h2.apu.sampleTick() != first[i]) same = false;
+    CHECK(same, "CH4 noise: deterministic LFSR stream");
+    // 7-bit mode (NR43 bit 3 = 1) also produces noise (different tap).
+    Harness h3;
+    psgSetup(h3, (7 << 4) | (8 << 12));
+    h3.bus.write16(CH4_L, 0xF000, 0);
+    h3.bus.write16(CH4_X, 1 << 3, 0);    // width = 7 bits
+    int h7 = 0, l7 = 0;
+    for (int i = 0; i < 1000; i++) {
+        int v = h3.apu.sampleTick();
+        if (v == 2730) h7++; else l7++;
+    }
+    CHECK(h7 > 0 && l7 > 0, "CH4 noise 7-bit mode: both levels appear");
+}
+
+// SOUNDCNT_L master volume + pan (GBATEK NR50/NR51): CH1 enabled RIGHT with
+// master volume 3 -> level 128*3/7 = 54 -> 54*32768/1536 = 1152.  Enabled
+// LEFT at volume 7 -> 2730.  Disabled -> silence.
+static void test_psg_master_volume_pan() {
+    Harness h;
+    psgSetup(h, 7);                       // master vol R=7; no pan yet
+    ch1Setup50(h, 1024);
+    h.bus.write16(CNT_L, 7 | (1 << 8), 0);   // CH1 RIGHT, master R vol 7
+    CHECK(h.apu.sampleTick() == 2730 || h.apu.sampleTick() == 0,
+          "CH1 pan-R full: high=2730 (or low=0 this tick)");
+    h.bus.write16(CNT_L, 3 | (1 << 8), 0);   // master R vol 3
+    int v3 = 0;
+    for (int i = 0; i < 400; i++) { int v = h.apu.sampleTick(); if (v) { v3 = v; break; } }
+    CHECK(v3 == 1152, "CH1 master vol 3: 128*3/7 -> 1152");
+    h.bus.write16(CNT_L, (7 << 4) | (1 << 12), 0);  // CH1 LEFT, master L vol 7
+    int vl = 0;
+    for (int i = 0; i < 400; i++) { int v = h.apu.sampleTick(); if (v) { vl = v; break; } }
+    CHECK(vl == 2730, "CH1 master L vol 7: 2730");
+    h.bus.write16(CNT_L, 0, 0);            // nothing enabled
+    bool any = false;
+    for (int i = 0; i < 400; i++)
+        if (h.apu.sampleTick() != 0) any = true;
+    CHECK(!any, "CH1 pan disabled: silent");
+}
+
+// SOUNDCNT_X bits 0-3 are the read-only ON flags (GBATEK NR52): set when a
+// channel's Frequency/Control register is written, cleared on length expiry.
+static void test_psg_on_flags() {
+    Harness h;
+    psgSetup(h, 0x77);                    // all four channels R, master vol 7
+    h.bus.write16(CH1_H, 0xF0BF, 0);      // duty 50%, vol 15, length 63
+    h.bus.write16(CH1_X, 0x4000 | 1024, 0);   // length flag + start
+    h.bus.write16(CH2_L, 0xF080, 0);
+    h.bus.write16(CH2_X, 512, 0);
+    h.bus.write16(CH3_L, 0x80, 0);
+    h.bus.write16(CH3_H, 1 << 13, 0);
+    h.bus.write16(CH3_X, 0, 0);
+    h.bus.write16(CH4_L, 0xF000, 0);
+    h.bus.write16(CH4_X, 0, 0);
+    CHECK((h.bus.read16(CNT_X, 0) & 0xF) == 0xF, "all four ON flags set");
+    CHECK((h.bus.read16(CNT_X, 0) & 0x80) != 0, "master enable bit echoed");
+    for (int i = 0; i < 400; i++) h.apu.sampleTick();   // CH1 length (63) expires
+    CHECK((h.bus.read16(CNT_X, 0) & 0x1) == 0, "CH1 ON flag cleared by length");
+    CHECK((h.bus.read16(CNT_X, 0) & 0xE) == 0xE, "CH2-4 ON flags stay set");
+}
+
+// Master-off (Step 10a semantics extended to the PSG): registers zeroed,
+// channel state + ON flags reset, output silent until re-triggered.
+static void test_psg_master_off_resets_state() {
+    Harness h;
+    psgSetup(h, (7 << 4) | (1 << 12));
+    ch1Setup50(h, 1024);
+    bool sounding = false;
+    for (int i = 0; i < 100; i++)
+        if (h.apu.sampleTick() != 0) sounding = true;
+    CHECK(sounding, "CH1 sounding before master-off");
+    h.bus.write16(CNT_X, 0x0000, 0);      // master off
+    CHECK(h.bus.read16(CH1_X, 0) == 0, "PSG regs zeroed on master-off");
+    CHECK((h.bus.read16(CNT_X, 0) & 0xF) == 0, "ON flags cleared on master-off");
+    bool any = false;
+    for (int i = 0; i < 200; i++)
+        if (h.apu.sampleTick() != 0) any = true;
+    CHECK(!any, "master-off: PSG silent");
+    h.bus.write16(CNT_X, 0x0080, 0);      // re-enable
+    any = false;
+    for (int i = 0; i < 200; i++)
+        if (h.apu.sampleTick() != 0) any = true;
+    CHECK(!any, "after re-enable: still silent until the channel re-triggers");
+}
+
 int main() {
     test_master_off_silence();
     test_control_reg_echo();
@@ -306,6 +603,17 @@ int main() {
     test_master_off_resets_psg_regs();
     test_fifo_overflow_caps();
     test_dma_to_fifo_playback();
+    test_psg_ch1_tone_duty();
+    test_psg_ch1_duty_25();
+    test_psg_ch2_tone();
+    test_psg_envelope_down();
+    test_psg_length_expiry();
+    test_psg_ch1_sweep();
+    test_psg_ch3_wave();
+    test_psg_ch4_noise();
+    test_psg_master_volume_pan();
+    test_psg_on_flags();
+    test_psg_master_off_resets_state();
     std::printf("apu_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures != 0;
 }

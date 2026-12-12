@@ -471,3 +471,55 @@ phase (stripe period 2 px: shifts 10 and 20 px are both even) — compare odd/ev
   0x90-0x9F (2 banks, 128-bit shift register, per-reg nibble order
   [7:4],[3:0],[15:12],[11:8]), CH4 0x78/7C (LFSR out=old-bit0, XOR 0x60 /
   0x6000, init 0x40/0x4000, period 127/32767).
+
+## Step 10b — PSG channel synthesis (DONE, verified 2026-12-12)
+All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
+5 MB; sound section extracted to /workspace/gbatek_sound.txt):
+- **CH1** (0x60/62/64): tone f = 131072/(2048-n) Hz via 16.16 phase
+  accumulator; duty 12.5/25/50/75%; envelope (step n/64 s, dir, init 1-15);
+  length (64-n)/256 s @ 256 Hz, active with NR14 bit 14; sweep
+  X(t) = X(t-1) +/- X(t-1)/2^n, period time x 7.8 ms (time 0 = off).
+- **CH2** (0x68/6C): tone without sweep, identical CNT_H layout.
+- **CH3** (0x70/72/74 + Wave RAM 0x90-0x9F): 16 B/bank x 2 banks of 4-bit
+  digits, modelled as GBATEK's 128-bit shift register (output = low nibble,
+  shift 4/digit; digit order MSB-byte0, LSB-byte0, ...; digit k in nibble k).
+  MMIO addresses the OTHER bank (NR30 bit 6). NR30 bit 5 = 1-vs-2-bank
+  (2-bank alternates banks every 32 digits), bit 7 = on/off. Volume NR32
+  bits 13-14 (0=mute/1=100%/2=50%/3=25%) + bit 15 force 75%. Sample rate
+  2097152/(2048-n) digits/s.
+- **CH4** (0x78/7C): noise polynomial counter — X >>= 1, if carry: Out=HIGH,
+  X ^= 0x6000 (15-bit) / 0x60 (7-bit), init 0x4000/0x40; f = 524288/r/
+  2^(s+1) (r=0 -> 0.5); envelope + length like CH1/2.
+- **Mixer:** SOUNDCNT_H bits 0-1 PSG volume (25/50/100%, 3->100%);
+  SOUNDCNT_L master vol R (0-2)/L (4-6, 0 = silent, n/7) + per-channel pan
+  (bits 8-11 R / 12-15 L; a channel counts once if either side enabled, R
+  volume wins when both). PSG level 0-15 -> +/-128 domain; six channels
+  sum +/-1536 -> s16 via x32768/1536. PSG output is UNIPOLAR (0..+128 per
+  channel — no zero crossings), FIFO stays bipolar.
+- **SOUNDCNT_X bits 0-3** = read-only ON flags (set on a channel's
+  Frequency/Control write — lenient "write starts channel" model; cleared on
+  length expiry; NOT by envelope; cleared on master-off).
+- **Master-off** now also resets all channel runtime state + ON flags.
+- **Bugs found & fixed during verification:**
+  1. Wave-RAM digit packing initially placed digit d(2i) in nibble i instead
+     of nibble 2i — an F0 pattern degenerated to a 32 Hz square instead of
+     512 Hz. Unit test only checked the high fraction (~50% either way) and
+     MISSED it; the PSG ROM's DFT (512 Hz component) caught it. Fixed +
+     frequency-pinned test added (~50 rising edges in 4690 ticks).
+  2. gen_psg_test.py title slice `b"GBAPSG"+5 nulls` = 11 bytes shrank the
+     2048 B ROM bytearray to 2047 (slice assignment resizes!), shifting all
+     code by -1 byte. Fixed to exactly 12 bytes + `len(rom) == ROM_SIZE`
+     assert.
+  3. Stale-binary trap (Grimmhold lesson repeated): after the loadBank fix,
+     `ninja gba_apu_tests` relinked only the test — gba_cli kept the old
+     apu.cpp.o. ALWAYS full `ninja` before ROM/WAV verification.
+- **Verification:** APU unit tests 15,155/15,155 checks (was 56); full suite
+  green, all 7 ROM goldens byte-identical incl. new psg.{trace.log,png,wav}
+  (md5 fe7f285e…/07274009…/ac0877a0…); PSG ROM spectrum: CH1 128 Hz 837,
+  CH2 85.3 Hz 808, CH3 512 Hz 884, CH4 broadband; SpongeBob A/B (300
+  frames, final binary): cycles identical (84,268,800), WAV BIT-IDENTICAL to
+  the Step-10a baseline (0/96000 differing samples, 95.1% non-zero, peak
+  13824) — the commercial ROM never writes PSG registers in that window, so
+  Step 10b is fully backward-compatible.
+- **Step 10 remaining:** FIFO-deadlock stress ROM (repeated-DMA music loop),
+  SpongeBob music recognisability (still gated by the loading-state blocker).

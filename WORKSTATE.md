@@ -401,3 +401,30 @@ the loading state machine, the known Step 10b/13 blocker).
   DISPCNT switching, window IRQ, mosaic. Follow-up commits.
 - SpongeBob commercial title — STILL BLOCKED (loading/audio state machine);
   needs the Step 10b PSG synthesis + audio feed to progress.
+
+## Step 10b — PSG channel synthesis (DONE, verified 2026-12-12)
+- Implemented per the live GBATEK fetch: CH1 tone+sweep+duty+envelope+length,
+  CH2 tone, CH3 wave (2-bank 128-bit shift register, MMIO = other bank),
+  CH4 noise LFSR (15/7-bit), SOUNDCNT_L/H application, SOUNDCNT_X ON flags
+  (read-only bits 0-3), master-off resets channel state. Tick-based 16.16
+  accumulators at the 48 kHz output tick; deviations documented in apu.hpp.
+- **Bugs found & fixed:** (1) wave-RAM digit packing nibble bug (d(2i) in
+  nibble i, not 2i) — caught by the PSG ROM DFT, unit test only checked the
+  high fraction; fixed + frequency-pinned. (2) gen_psg_test.py 11-byte title
+  slice shrank the ROM bytearray 2048->2047 (code shifted -1 B); fixed to
+  12 B + length assert. (3) stale gba_cli after partial ninja — full rebuild
+  before WAV verification (Grimmhold lesson).
+- **New acceptance artefact:** tests/roms/psg.gba (gen_psg_test.py, keystone
+  ARM; all 4 channels at once: CH1 128 Hz, CH2 85.3 Hz, CH3 512 Hz F0 wave,
+  CH4 524288 Hz noise; master on, PSG 100%, all pan R+L vol 7) +
+  goldens tests/golden/psg.{trace.log,png,wav} (md5 07274009…/fe7f285e…/
+  ac0877a0…). Spectrum check: 512 Hz CH3 component 884 (strongest), 128 Hz
+  837, 85.3 Hz 808; the buggy 32 Hz artefact gone (191 -> 94 leakage).
+- **Suite:** APU 15,155/15,155 checks; run-tests.sh ALL 7 ROMs golden OK +
+  cpu_arm/cpu_thumb goldens OK. SpongeBob A/B 300 frames (final binary):
+  cycles identical 84,268,800; WAV bit-identical to Step-10a baseline
+  (0/96000 diff, 95.1% non-zero, peak 13824) — game writes no PSG regs in
+  that window; Step 10b fully backward-compatible.
+- **Next:** Step 10c FIFO-deadlock stress ROM (plan: "no FIFO deadlock in
+  repeated-DMA music loops"), then Step 11 (cart saves). SpongeBob title
+  still blocked by the loading-state machine (Step 13 lever).
