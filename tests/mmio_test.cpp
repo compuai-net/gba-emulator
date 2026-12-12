@@ -184,11 +184,105 @@ static void test_loop_trace() {
     std::printf("loop-trace: %d MMIO R + %d MMIO W lines, all with pc context\n", mmioR, mmioW);
 }
 
+// ------------------------------------------------------- Step 06: timers
+// Pins the GBATEK timer semantics that were initially wrong here:
+//  * prescaler = TMxH bits 0-1 {F/1, F/64, F/256, F/1024} (not bits 3-5)
+//  * timer IRQ enable = TMxH bit 6 (bit 2 is the count-up/cascade flag)
+//  * IF flags: Timer0..3 = bits 3..6 (GBATEK IF: bit 2 = V-Counter match)
+//  * TM1..TM3 bit 2 = tick once per overflow of the previous timer
+static void test_timers() {
+    const uint32_t PC = 0x08000000;
+    auto prog = [](Bus& bus, int i, uint16_t reload, uint16_t ctrl) {
+        bus.write16(0x04000100u + 4u * (uint32_t)i, reload, PC);  // TMxL
+        bus.write16(0x04000102u + 4u * (uint32_t)i, ctrl, PC);    // TMxH
+    };
+    auto iflags = [](Bus& bus) { return bus.read16(0x04000202u, PC, false); };
+
+    // 1) Prescaler codes with reload 0xFFFE (2 ticks per overflow):
+    //    overflow period = 2 * {1, 64, 256, 1024} CPU cycles.
+    struct { uint16_t code; uint32_t period; } psc[] = {
+        {0, 2}, {1, 128}, {2, 512}, {3, 2048},
+    };
+    for (const auto& p : psc) {
+        Bus bus;
+        prog(bus, 0, 0xFFFE, (uint16_t)(0xC0u | p.code));  // start+IRQ | code
+        bus.stepTimers(p.period - 1);
+        CHECK((iflags(bus) & 0x0008u) == 0, "no Timer0 IRQ one cycle below period");
+        bus.stepTimers(1);
+        CHECK((iflags(bus) & 0x0008u) != 0, "Timer0 IRQ exactly at prescaler period");
+    }
+
+    // 2) IRQ enable is bit 6 -- bit 2 (cascade flag) must NOT raise IRQs.
+    {
+        Bus bus;
+        prog(bus, 0, 0xFFFE, 0x84);   // start + bit2 set, bit6 clear
+        bus.stepTimers(2);            // F/1: overflow every 2 cycles
+        CHECK((iflags(bus) & 0x0008u) == 0, "TMxH bit 2 must not enable the timer IRQ");
+    }
+    {
+        Bus bus;
+        prog(bus, 0, 0xFFFE, 0xC0);   // start + bit6
+        bus.stepTimers(2);
+        CHECK((iflags(bus) & 0x0008u) != 0, "TMxH bit 6 enables the timer IRQ");
+    }
+
+    // 3) IF bit mapping: Timer i raises exactly IF bit 3+i (0x08/0x10/0x20/0x40).
+    {
+        const uint16_t expect[4] = {0x0008, 0x0010, 0x0020, 0x0040};
+        for (int i = 0; i < 4; i++) {
+            Bus bus;
+            prog(bus, i, 0xFFFE, 0xC0);   // F/1, start + IRQ, no cascade
+            bus.stepTimers(2);
+            CHECK(iflags(bus) == expect[i], "timer i raises exactly IF bit 3+i");
+        }
+    }
+
+    // 4) Cascade: TM1 bit 2 ticks once per TM0 overflow. TM0 F/1 overflows
+    //    every 2 cycles; TM1 reload 0xFFFF overflows on its very first tick.
+    {
+        Bus bus;
+        prog(bus, 0, 0xFFFE, 0x80);   // F/1, start, IRQ off
+        prog(bus, 1, 0xFFFF, 0xC4);   // cascade + start + IRQ
+        bus.stepTimers(2);
+        CHECK((iflags(bus) & 0x0010u) != 0, "TM1 cascades from TM0 overflow");
+        CHECK((iflags(bus) & 0x0008u) == 0, "TM0 IRQ stays disabled");
+    }
+
+    // 5) SpongeBob's boot programming end to end: TM0/TM1 reload 0xFFFE with
+    //    prescaler code 2 (F/256) => 512-cycle overflow = the 32.768 kHz
+    //    sound sample rate. TM2 cascades from TM1 (bit 2, reload 0xFC00 =>
+    //    1024 ticks) with the timer IRQ on => one IRQ per 1024*512 cycles.
+    {
+        Bus bus;
+        prog(bus, 0, 0xFFFE, 0x82);
+        prog(bus, 1, 0xFFFE, 0xC2);   // game keeps TM1 IRQ off; we observe it
+        bus.stepTimers(511);
+        CHECK((iflags(bus) & 0x0010u) == 0, "TM1 silent one cycle below 512");
+        bus.stepTimers(1);
+        CHECK((iflags(bus) & 0x0010u) != 0, "TM1 overflows every 512 cycles (32.768 kHz)");
+    }
+    {
+        Bus bus;
+        prog(bus, 0, 0xFFFE, 0x82);
+        prog(bus, 1, 0xFFFE, 0x82);   // exactly as programmed in the ROM
+        prog(bus, 2, 0xFC00, 0xC4);   // cascade + start + IRQ
+        // 512-cycle chunks: TM1 overflows once per chunk; TM2 needs 1024.
+        for (int c = 0; c < 1023; c++) bus.stepTimers(512);
+        CHECK((iflags(bus) & 0x0020u) == 0, "TM2 silent after 1023 cascaded ticks");
+        bus.stepTimers(512);          // 524288 cycles = 1024 * 512 total
+        CHECK((iflags(bus) & 0x0020u) != 0, "TM2 IRQ once per 1024*512 cycles");
+        // Sanity: the TM2 period spans more than one video frame (280896),
+        // i.e. it is a slow audio-side event, not a per-scanline one.
+        CHECK(524288u > 280896u, "TM2 period spans more than one frame");
+    }
+}
+
 int main() {
     test_registry_sanity();
     test_reset_values();
     test_access_semantics();
     test_loop_trace();
+    test_timers();
     std::printf("gba_tests: %d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
 }

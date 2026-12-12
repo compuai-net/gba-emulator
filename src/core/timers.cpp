@@ -3,14 +3,13 @@
 
 namespace gba {
 
-// GBATEK prescaler field (TMxH bits 6-3): /1, /64, /256, /1024, /8192,
-// event. Codes 5-7 are event/reserved -> no automatic clock. The field is
-// masked to 3 bits (documented deviation: a reserved code such as 0b1000
-// aliases onto /1, matching the common emulator treatment; SpongeBob's TM2
-// uses exactly that case).
+// GBATEK TMxH bits 0-1: prescaler selection (0=F/1, 1=F/64, 2=F/256,
+// 3=F/1024); bits 3-5 are unused. With bit 2 (count-up timing) set on
+// TM1..TM3 the prescaler is ignored and the timer ticks once per overflow
+// of the previous timer (handled in step()).
 static uint32_t divider(uint16_t ctrl) {
-    static const uint32_t kDiv[8] = {1, 64, 256, 1024, 8192, 0, 0, 0};
-    return kDiv[(ctrl >> 3) & 7];
+    static const uint32_t kDiv[4] = {1, 64, 256, 1024};
+    return kDiv[ctrl & 3u];
 }
 
 void Timers::reset() {
@@ -28,9 +27,11 @@ void Timers::step(uint64_t cycles) {
         T.overflows = 0;
         if (!(T.ctrl & 0x80)) { T.acc = 0; continue; }   // disabled
         uint64_t ticks;
-        if (i > 0 && (T.ctrl & 0x02)) {
-            // Cascade: one tick per overflow of the previous timer, which has
-            // already been processed in this same step (loop runs 0..3).
+        if (i > 0 && (T.ctrl & 0x04)) {
+            // GBATEK bit 2 = Count-up Timing: one tick per overflow of the
+            // previous timer (already processed in this same step, loop 0..3).
+            // NB: the mask is 0x04 (bit 2), NOT 0x02 -- bit 1 is the prescaler
+            // LSB, and testing it made prescaler codes 2/3 look "cascaded".
             ticks = t_[i - 1].overflows;
             T.acc = 0;
         } else {
@@ -44,7 +45,12 @@ void Timers::step(uint64_t cycles) {
             if (++T.counter == 0) {                       // 0xFFFF wrapped
                 T.counter = T.reload;
                 T.overflows++;
-                if (T.ctrl & 0x04) bus_->raiseIrq(1u << (3 + i));
+                // GBATEK TMxH bit 6 = Timer IRQ Enable. Bit 2 is the
+                // count-up/cascade flag -- testing bit 2 here (the old code)
+                // missed "IRQ on without cascade" and fired spurious IRQs for
+                // "cascade without IRQ". IF flags per GBATEK: Timer0..3 are
+                // bits 3..6 (bit 2 is the V-Counter match flag).
+                if (T.ctrl & 0x40) bus_->raiseIrq(1u << (3 + i));
             }
         }
     }

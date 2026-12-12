@@ -7,9 +7,11 @@ and committed ("Continue and make checkpoints"). Finish a step before stopping.
 
 ## Current status
 Step 06 IN PROGRESS — acceptances (a) and (b) DONE and golden-verified; (c) SpongeBob title still BLOCKED.
-Full suite green: unit 64/64, ARM 56/56 (45 + 11 new halfword/signed-family cases), Thumb 43/43,
-PPU 44/44, DMA 20/20; dummy/mode3/scroll goldens byte-identical across separate process runs
-(`bash scripts/run-tests.sh` → EXIT=0, "all ROMs OK (golden-verified)").
+Full suite green: unit 85/85 (64 + 21 new timer checks), ARM 56/56 (45 + 11 halfword/signed-family
+cases), Thumb 43/43, PPU 44/44, DMA 20/20; dummy/mode3/scroll goldens byte-identical across separate
+process runs (`bash scripts/run-tests.sh` → EXIT=0, "all ROMs OK (golden-verified)").
+Timer block corrected in this commit (3 real bugs, see "Timer fix" below) — a prerequisite for the
+SpongeBob audio-gate work and for any APU pull-forward.
 
 ACCEPTANCE (a) DONE: Mode-3 homebrew golden — tests/roms/mode3.gba (gen_mode3_test.py, keystone 0.9.2)
 fills the 240x160 Mode-3 framebuffer with four colour bands, switches DISPCNT; header valid
@@ -52,10 +54,25 @@ machine (see "SpongeBob boot state"). Rendering it needs the APU (Step 10) or de
   - CPU Halt mode + BIOS-less hand-off + audio-ring stall fix (469932f); halt wakes on IE&IF.
   - Timer block TM0–TM3 (preset/control/counter/IRQ, 16-bit + prescaler + cascade) pulled forward from
     Step 08 (d7846b1) — the key to getting SpongeBob out of its HALT wait loop.
-  - Step 06(b): scroll.gba homebrew + CPU halfword/signed dispatch fix (this commit); ARM 45→56.
-  - Harnesses green: unit 64/64, ARM 56/56, Thumb 43/43, PPU 44/44, DMA 20/20; all goldens byte-identical.
+  - Step 06(b): scroll.gba homebrew + CPU halfword/signed dispatch fix (f4d1a4e); ARM 45→56.
+  - Timer fix (this commit): src/core/timers.cpp + timers.hpp + tests/mmio_test.cpp (test_timers, +21
+    checks). Three GBATEK violations fixed, each proven by a failing-then-passing unit check:
+    (1) prescaler read from TMxH bits 3-5 (8-entry table) instead of bits 0-1 {F/1,F/64,F/256,F/1024}
+        → SpongeBob TM0/TM1 ran at F/1 (8.39 MHz) instead of F/256 → 512-cycle overflow = 32.768 kHz
+        sound sample rate; (2) timer IRQ enable tested bit 2 (the cascade flag!) instead of bit 6;
+        (3) cascade ("count-up timing") tested bit 1 (prescaler LSB, mask 0x02) instead of bit 2
+        (mask 0x04) → prescaler codes 2/3 looked "cascaded" and TM2's real cascade bit was ignored
+        → TM2 ran F/1 (1024-cycle IRQ ≈ 274/frame) instead of cascaded from TM1 (1024×512 cycles
+        ≈ 1.9/frame ≈ 32 Hz). IF mapping Timer0..3 = bits 3..6 (GBATEK: bit 2 = V-Counter match)
+        was already correct and is now unit-pinned. Evidence: debug harness — TM1 IRQ exactly at
+        cycle 512; TM2 IRQ exactly at chunk 1024 (524288 cycles), counter walking 1 tick per chunk.
+  - Harnesses green: unit 85/85, ARM 56/56, Thumb 43/43, PPU 44/44, DMA 20/20; all goldens byte-identical.
 
 ## SpongeBob boot state (current diagnosis)
+NB 2026-12-12: this diagnosis was recorded with the BUGGY timer block. The "~106k CNT_H writes /
+200 frames" audio re-arm loop rate was TM2 running F/1 (274 IRQ/frame). With the fixed cascade the
+TM2 IRQ rate is ≈ 1.9/frame (32 Hz) — the loop dynamics (and possibly the gate itself) must be
+re-measured before concluding the APU is required. Re-run pending.
 - Boots + loads: post-BIOS init, IWRAM stub, then real game code. Programs timers + audio DMA channels,
   enables IME, sets DISPCNT (Mode 4), clears VRAM, loads a palette, decompresses ~196 KB into EWRAM.
 - Steady-state loop (200-frame MMIO histogram): re-arm DMA ch1/ch2 CNT_H (0x400000C6 / 0x400000D2,

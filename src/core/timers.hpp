@@ -9,11 +9,13 @@
 //
 // Modeled (GBATEK "Timer 0-3"):
 //   - TMxL: reload value on write; READS return the live counter.
-//   - TMxH: bit 7 enable; bits 6-3 prescaler (/1, /64, /256, /1024, /8192,
-//     event); bit 2 IRQ on overflow; bit 1 cascade (clocked by the previous
-//     timer's overflow events).
+//   - TMxH: bits 0-1 prescaler (0=F/1, 1=F/64, 2=F/256, 3=F/1024);
+//     bit 2 count-up timing/cascade (TM1..TM3 tick once per overflow of the
+//     previous timer; prescaler ignored then); bits 3-5 unused;
+//     bit 6 timer IRQ enable; bit 7 start/stop.
 //   - Counter increments per tick; 0xFFFF -> reload is an overflow and raises
-//     IF bit 3+i when bit 2 is set (Timer0=IF3 .. Timer3=IF6).
+//     IF bit 3+i when bit 6 is set (GBATEK IF: bit 2 = V-Counter match,
+//     bits 3..6 = Timer 0..3 overflow).
 //   - While disabled the counter mirrors the reload value (read-back sane).
 //
 // NOT modeled (Step 08 scope): event-input clocking, low-power flag (bit 0),
