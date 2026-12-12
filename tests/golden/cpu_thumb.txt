@@ -41,5 +41,8 @@
 [cpu-thumb] hand_svc               PASS  (detail=53000399)
 [cpu-thumb] hand_irq               PASS  (detail=ee000310)
 [cpu-thumb] hand_ei_irq            PASS  (detail=00000007)
-[cpu-thumb] TOTAL 43/43 cases passed, 0 assert failures
-[cpu-thumb] CHECKSUM 6840fc3bfe932d2f
+[cpu-thumb] hand_svc_div_arm       PASS  (detail=00130208)
+[cpu-thumb] hand_svc_div_thumb     PASS  (detail=03fffffd)
+[cpu-thumb] hand_svc_noop          PASS  (detail=01771234)
+[cpu-thumb] TOTAL 46/46 cases passed, 0 assert failures
+[cpu-thumb] CHECKSUM 6640d95cb7f57ad2

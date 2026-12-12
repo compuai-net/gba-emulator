@@ -273,3 +273,24 @@ The ~315 kHz VBlank IRQ storm that blocks SpongeBob (Step 06c) is the game's
   register dumps, step-level loop tracing, call-chain reconstruction, and pre-overwrite
   IWRAM dumps (/workspace/dump_*.bin) disassembled with capstone. Timers::ovfTotal
   diagnostic counters added; full suite remained green throughout.
+
+### Step 06 — SpongeBob IRQ storm: RESOLVED (2026-12-12)
+**FIXED — CPU-side SWI-dispatch bug, not the audio-DMA/FIFO feed.** The ARM SWI gate was
+`b27_24==0xE` (data-processing region) instead of `0xF`, so every SWI was silently ignored.
+SpongeBob's IWRAM audio driver computes its sample-ring chunk size via `swi #0x60000`
+(SWI #6 = Div); the ignored SWI left chunk=0 => resampler `lr`=0 => `subs/bne` wrap =>
+~4e9-iteration runaway => VBlank-handler overwrite => ~315 kHz storm. (Supersedes the
+"[audio+0x12c]=0 via incomplete audio-DMA/FIFO" hypothesis — the Div result feeds that field.)
+
+Fix: ARM SWI gate `0xE`->`0xF` + native `svcDiv()` for SWI #6 (ARM `((w>>16)&0xFF)==6`,
+Thumb `imm8==6`); BIOS-shim vector 0x008 `b .`->`movs pc, lr` + vector table corrected to
+the real GBA layout. `svcDiv`: r0=Number, r1=Divisor -> r0=q (trunc-toward-0), r1=rem
+(sign of dividend), r3=|q|; div-by-zero leaves regs unchanged; INT32_MIN/-1 -> 0x80000000.
++2 golden hand cases (65536/126 -> 520/16; -7/2 -> -3/-1).
+
+A/B PROOF (gba_cli SpongeBob trace): pre-fix HEAD 8 frames = 20,196 runaway-range writes
++ 192 IRQ-region (0x3003d00-dff) overwrites; post-fix 30 frames = 0 runaway writes,
+300 frames = exactly 84,268,800 cycles, no hang. Suite green (run-tests EXIT=0).
+TITLE (06c) STILL BLOCKED: the game now boots cleanly (no IWRAM corruption) but the title is
+100% white at 1200 frames (~20 s) — parked in the loading/audio state machine; needs the
+APU (Step 10) feed. Storm fix necessary (clean boot) but not sufficient for (c). Next: Step 07.

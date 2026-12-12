@@ -192,6 +192,36 @@ void Cpu::restoreCpsrOnReturn() {
     thumb = (v >> 24) & 1;                           // re-sync T state
 }
 
+// Native SWI #6 (Div) -- Step 06 BIOS-less bridge.
+// Retail semantics (cross-checked against emibios src/swi/math/div.s and the
+// retrointernals gba-bios-reference "SWI 0x06 -- Div"):
+//   entry:  r0 = Number (dividend), r1 = Divisor
+//   return: r0 = Number / Divisor  (signed, truncates toward zero)
+//           r1 = Number % Divisor  (remainder takes the sign of Number)
+//           r3 = |quotient|
+// SpongeBob's IWRAM audio driver calls SWI #0x60000 (Div) while filling its
+// sample ring during init; without a real result the ring chunk size stays 0
+// and the resampler runs away (the IRQ-storm root cause). Div-by-zero: retail
+// hangs for |Number| >= 2; we leave the registers unchanged instead (nothing
+// under test divides by zero). INT32_MIN / -1 wraps to 0x80000000 like the
+// hardware would. Flags are irrelevant: the shim's movs pc,lr restores the
+// caller's CPSR from SPSR on return.
+void Cpu::svcDiv() {
+    const int32_t a = (int32_t)r[0];
+    const int32_t b = (int32_t)r[1];
+    if (b == 0) return;                              // simplification: retail hangs
+    int32_t q, rem;
+    if (a == (int32_t)0x80000000 && b == -1) {       // overflow wrap
+        q = (int32_t)0x80000000; rem = 0;
+    } else {
+        q = a / b;                                   // truncates toward zero
+        rem = a % b;                                 // sign of dividend
+    }
+    r[0] = (uint32_t)q;
+    r[1] = (uint32_t)rem;
+    r[3] = (q < 0) ? (uint32_t)(-(int64_t)q) : (uint32_t)q;   // |q|
+}
+
 // ---------------- data-processing ALU --------------------------------------
 // op = bits[24:21]. Arithmetic ops set *carryOut/*overflowOut; logical/shift
 // ops leave them at carryIn (caller uses the shifter carry instead).
@@ -554,12 +584,23 @@ uint32_t Cpu::stepArm() {
                 cost = 1 + (s ? 1 : 0);
             }
         }
-        else if (b27_24 == 0xE) {
-            // ================= SWI / SVC (Step 05) =================
+        else if (b27_24 == 0xF) {
+            // ================= SWI / SVC (Step 05/06) =================
             // Software interrupt -> SVC exception. LR_svc = addr + 4.
+            // ARM SWI = bits[27:24] 1111 (word 0xEFxxxxxx). The old 0xE gate
+            // let EVERY SWI fall through into data processing and be silently
+            // ignored -- fixed in Step 06 (root cause of the SpongeBob IRQ
+            // storm: the audio driver's SVC #0x60000 = Div never computed).
             enterException(vectorBase + 0x08u, MODE_SVC, false, false, addr + 4);
             exceptionTaken = true;
             cost = 1;
+            // Step 06: BIOS-less native SWI service. The SWI number is the
+            // byte at [lr-2] == imm24 >> 16 (retail convention `swi #(n<<16)`;
+            // cross-checked against emibios dispatcher.s + the retrointernals
+            // gba-bios-reference SWI map). SWI #6 = Div -> compute it here;
+            // the shim's 0x08 (movs pc,lr) then returns without disturbing
+            // r0/r1/r3. Every other number is a no-op (full BIOS = Step 13).
+            if (((w >> 16) & 0xFF) == 6) svcDiv();
         }
         else {
             // ================= data processing =================
@@ -858,10 +899,12 @@ uint32_t Cpu::stepThumb() {
     // ---- B<cond> / UDF / SWI (1101x) ----
     else if ((hw >> 12) == 0xD) {
         uint32_t cond = (hw >> 8) & 0xF, imm8 = hw & 0xFF;
-        if (cond == 0xF) {        // SWI / SVC
+        if (cond == 0xF) {        // SWI / SVC (Thumb: 1101 1111 imm8)
             enterException(vectorBase + 0x08u, MODE_SVC, false, false, addr + 2);
             exceptionTaken = true;
             cost = 1;
+            // Step 06: Thumb SWI number = imm8 (bits[7:0]). SWI #6 = Div.
+            if (imm8 == 6) svcDiv();
         } else if (cond == 0xE) { // UDF (permanently undefined) -- treat as NOP
             cost = 1;
         } else if (condHolds(cond)) {

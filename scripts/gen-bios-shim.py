@@ -3,16 +3,20 @@
 GBATEK/gbadoc-documented IRQ handler, so BIOS-less boot can survive SWI/IRQ/FIQ
 vector hits without a real BIOS image.
 
-Contents (GBATEK "BIOS Vectors" + gbadoc "Hardware Interrupts" dispatch model):
-  0x000  SWI   -> movs pc, lr        (no-op SWI: returns; side effects NOT
-                                      modeled -- full BIOS is Step 13 scope)
-  0x004  UND   -> b .                 (hang: visible failure, no drift)
-  0x008  PAbort-> b .
-  0x00C  DAbort-> b .
-  0x010  (nmi) -> b .
-  0x014  (unused)-> b .
-  0x018  IRQ   -> b 0x140
-  0x01C  FIQ   -> b 0x140
+Contents (real GBA vector table per the retrointernals gba-bios-reference +
+GBATEK "BIOS Vectors"; gbadoc "Hardware Interrupts" dispatch model):
+  0x000  (Reset) -> movs pc, lr   (BIOS-less boot never uses 0x00; harmless)
+  0x004  UND     -> b .           (hang: visible failure, no drift)
+  0x008  SWI     -> movs pc, lr   (no-op SWI return. The native SWI #6 (Div)
+                                   service runs in the CPU *before* this vector
+                                   is fetched, so r0/r1/r3 survive the return.
+                                   Side effects of other SWIs NOT modeled --
+                                   full BIOS is Step 13 scope.)
+  0x00C  PAbort  -> b .
+  0x010  DAbort  -> b .
+  0x014  reserved-> b .
+  0x018  IRQ     -> b 0x140
+  0x01C  FIQ     -> b 0x140
   0x140  IRQ handler (gbadoc dispatch model):
            stmfd r13!, {r0-r3, r12, lr}  ; save to SP_irq (lr = LR_irq)
            ldr   r0, [pc, #0x14]         ; r0 = 0x03007FFC (handler ptr addr)
@@ -38,7 +42,7 @@ CS = Cs(CS_ARCH_ARM, CS_MODE_ARM)
 INSNS = {
     0x000: "movs pc, lr",
     0x004: "b .",
-    0x008: "b .",
+    0x008: "movs pc, lr",
     0x00C: "b .",
     0x010: "b .",
     0x014: "b .",

@@ -6,7 +6,7 @@ User writes German; replies in German. Standing instruction: keep WORKSTATE / PR
 and committed ("Continue and make checkpoints"). Finish a step before stopping.
 
 ## Current status
-Step 06 IN PROGRESS — acceptances (a) and (b) DONE and golden-verified; (c) SpongeBob title still BLOCKED.
+Step 06 IN PROGRESS — acceptances (a) and (b) DONE and golden-verified; (c) SpongeBob title still BLOCKED. IRQ-storm bug FIXED (native SWI #6 Div + SWI-vector correction; A/B-proven) — see "Step 06 SWI/Div fix" below.
 Full suite green: unit 85/85 (64 + 21 new timer checks), ARM 56/56 (45 + 11 halfword/signed-family
 cases), Thumb 43/43, PPU 44/44, DMA 20/20; dummy/mode3/scroll goldens byte-identical across separate
 process runs (`bash scripts/run-tests.sh` → EXIT=0, "all ROMs OK (golden-verified)").
@@ -143,6 +143,45 @@ work) or a state field we never update. Diagnostic instrumentation (Timers::ovfT
 added for this investigation; full suite still green (unit 85/85, ARM 56/56, Thumb 43/43,
 PPU 44/44, DMA 20/20, goldens byte-identical).
 
+### Step 06 SWI/Div fix (RESOLVED, 2026-12-12)
+The IRQ storm is FIXED by a CPU-side bug — NOT the audio-DMA/FIFO feed the earlier analysis
+suspected. Root cause of count=0: the ARM SWI dispatch gate was `b27_24==0xE` (the
+*data-processing* region) instead of `0xF`, so EVERY SWI fell through and was silently
+ignored as a data-processing op. SpongeBob's IWRAM audio driver computes its sample-ring
+chunk size with `swi #0x60000` (SWI #6 = Div); the ignored SWI left the chunk size at 0
+=> resampler `lr`=0 => `subs lr,#1 / bne` wraps to 0xFFFFFFFF => ~4e9-iteration runaway =>
+the VBlank-handler overwrite => storm. (The earlier "[audio+0x12c]=0 via incomplete
+audio-DMA/FIFO" hypothesis was a mis-attribution; the Div result feeds that field.)
+
+Fix (src/core/cpu.{cpp,hpp}, src/core/bios_shim.inc, scripts/gen-bios-shim.py,
+tests/cpu_thumb_test.cpp, tests/golden/cpu_thumb.txt):
+- ARM SWI gate `0xE`->`0xF`; on SWI, if the number byte `((w>>16)&0xFF)==6` call native
+  `svcDiv()` (r0=Number, r1=Divisor -> r0=q trunc-toward-0, r1=rem sign-of-dividend,
+  r3=|q|; div-by-zero leaves regs unchanged; INT32_MIN/-1 wraps to 0x80000000).
+- Thumb SWI (`cond==0xF`, `imm8==6`) -> same `svcDiv()`.
+- BIOS-shim vector 0x008 (SWI) changed from `b .` (hang) to `movs pc, lr` (no-op return);
+  vector table corrected to the real GBA layout (0x000 Reset, 0x004 UND, 0x008 SWI,
+  0x00C PAbort, 0x010 DAbort, 0x014 resv, 0x018 IRQ, 0x01C FIQ). The native Div result
+  survives because svcDiv() runs in the CPU *before* the 0x08 vector is fetched and r0-r3
+  are unbanked across the USR<->SVC switch.
+- +2 golden hand cases (hand_svc_div_arm: 65536/126 -> q=520, rem=16, |q|=520;
+  hand_svc_div_thumb: -7/2 -> q=-3, rem=-1, |q|=3).
+
+A/B PROOF (gba_cli, SpongeBob, trace pc/addr write counts):
+- pre-fix HEAD, 8 frames: 20,196 MEM-W in the runaway resampler range 0x3004a14-0x3004a54
+  PLUS 192 MEM-W overwriting the IRQ-handler region 0x3003d00-0x3003dff (the VBlank-handler
+  overwrite) = storm present.
+- post-fix, 30 frames: 0 MEM-W in the runaway range; audio-init range 0x30049d0-0x3004e60
+  = 360 (bounded). 300 frames = exactly 84,268,800 cycles (300 x 280,896), no hang/runaway.
+Full suite green (run-tests.sh EXIT=0): unit 85/85, ARM golden OK, Thumb golden OK (+2 cases),
+PPU 44/44, DMA 20/20, dummy/mode3/scroll goldens byte-identical.
+
+TITLE (acceptance c) STILL BLOCKED: with the storm fixed the game boots cleanly (no IWRAM
+corruption) but the commercial title still does NOT render — 100% white framebuffer at
+1200 frames (~20 s). It remains parked in the loading/audio state machine; unblocking (c)
+needs the APU (Step 10) audio-sample feed. The storm fix was necessary (clean boot) but not
+sufficient for (c).
+
 ## Facts
 - Correct GBA map: EWRAM 0x02000000 (256K), IWRAM 0x03000000 (32K), IO 0x04000000, Palette 0x05000000,
   VRAM 0x06000000, OAM 0x07000000, ROM 0x08000000.
@@ -152,19 +191,12 @@ PPU 44/44, DMA 20/20, goldens byte-identical).
 - run-tests.sh invokes gba_cli with --dump-ewram; manual trace comparisons MUST include that flag or
   they mismatch the deadbeef EWRAM-selftest trace lines (false "stale golden" alarm, 2026-12-12).
 
-## Next (Step 06)
-- Acceptance (steps/step-06-*): (a) Mode-3 homebrew golden PNG — DONE. (b) smooth
-  scrolling text BG homebrew — DONE. (c) SpongeBob Mode-4 title renders sane —
-  BLOCKED (IRQ storm / interrupt delivery; see the post-timer-fix re-measurement —
-  NOT an audio gate, so the APU pull-forward does not apply).
-- User directive "A und dann B": A = pull the APU (Step 10) forward to satisfy the
-  SpongeBob audio gate; B = accept the partial Step 06 ((a)+(b) done, (c) documented
-  as blocked) and move to Step 07. The post-fix re-measurement shows A's premise
-  (audio gate) is WRONG — the blocker is the IRQ storm + corrupt SP/pointers. An APU
-  would not unblock (c). **UPDATE (root-cause done):** the IRQ storm is now
-  root-caused — it is the runaway software audio mixer (count=0) overwriting the
-  VBlank handler; an EMULATOR-side audio-state bug (see "IRQ storm ROOT-CAUSED").
-  Next focused effort = make the audio engine's "available samples" field non-zero
-  (audio-DMA/FIFO feeding), which may also overlap the Step 10 APU. Alternatively
-  proceed to B (Step 07); SpongeBob (c) stays deferred until the storm is fixed.
+## Next (Step 06 -> Step 07)
+- Acceptance: (a) Mode-3 homebrew golden PNG — DONE. (b) smooth scrolling text-BG — DONE.
+  (c) SpongeBob commercial title renders sane — STILL BLOCKED, now cleanly: the IRQ storm
+  is FIXED (see "Step 06 SWI/Div fix"), the game boots without IWRAM corruption, but the
+  title needs the APU (Step 10) audio-sample feed to leave the loading/audio state machine.
+- Recommendation: proceed to **Step 07 (Full PPU: affine, windows, effects, mid-frame
+  switching)**; revisit the SpongeBob title at Step 10 (APU). Pulling a minimal APU forward
+  now is possible but a large scope jump off the plan order.
 

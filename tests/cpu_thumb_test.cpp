@@ -242,8 +242,88 @@ int main() {
             return ok;
         });
 
+    // ---- hand_svc_div_arm: ARM SWI #6 (Div) -> native quotient/remainder ----
+    // Retail `swi #(n<<16)`: word 0xEF060000 = Div (number byte at [lr-2]).
+    // r0=65536, r1=126 -> r0=520, r1=16, r3=520. The SVC handler at VEC+0x08
+    // is movs pc,lr (no-op); the native service in the CPU computes the result
+    // at trap time, so r0/r1/r3 survive the return. This is the exact call
+    // SpongeBob's IWRAM audio driver makes during ring init.
+    handRun("hand_svc_div_arm",
+        [&](Cpu& cpu, Bus& bus) {
+            const uint32_t VEC = EWRAM_BASE + 0x8000;
+            bus.write32(EWRAM_BASE,     0xEF060000u, 0);  // ARM: swi #0x60000 (Div)
+            bus.write32(EWRAM_BASE + 4, 0xE1A00000u, 0);  // ARM: nop (sentinel)
+            bus.write32(VEC + 0x08,     0xE1B0F00Eu, 0);  // SVC handler: movs pc,lr
+            cpu.vectorBase = VEC;
+            cpu.cpsr = 0x10;                  // USER mode so SWI switches to SVC
+            cpu.thumb = false;                // main code is ARM
+            cpu.r[0] = 65536;
+            cpu.r[1] = 126;
+        },
+        [&](Cpu& cpu, Bus&, uint32_t& detail) {
+            for (int i = 0; i < 6; i++) cpu.step();
+            bool ok = (cpu.r[0] == 520) && (cpu.r[1] == 16) && (cpu.r[3] == 520) &&
+                       (cpu.mode() == Cpu::MODE_USR);
+            detail = (cpu.r[0] & 0xFFFF) | ((cpu.r[1] & 0xFF) << 16) |
+                     ((cpu.r[3] == 520) ? 0x10000 : 0) |
+                     ((cpu.mode() == Cpu::MODE_USR) ? 0x20000 : 0);
+            return ok;
+        });
+
+    // ---- hand_svc_div_thumb: Thumb SWI #6 (Div) -> same native result ----
+    // Thumb `swi #6` = 0xDF06 (capstone-verified); number = imm8.
+    // -7 / 2 = -3 (truncate toward zero), rem = -1 (sign of dividend), |q| = 3.
+    handRun("hand_svc_div_thumb",
+        [&](Cpu& cpu, Bus& bus) {
+            const uint32_t VEC = EWRAM_BASE + 0x8000;
+            bus.write16(EWRAM_BASE,     0xDF06, 0);   // Thumb: swi #6 (Div)
+            bus.write16(EWRAM_BASE + 2, 0x2277, 0);   // Thumb: movs r2,#0x77 (sentinel)
+            bus.write32(VEC + 0x08,     0xE1B0F00Eu, 0);  // SVC handler: movs pc,lr
+            cpu.vectorBase = VEC;
+            cpu.cpsr = 0x10;                  // USER
+            cpu.thumb = true;                 // main code is Thumb
+            cpu.r[0] = (uint32_t)(int32_t)-7;
+            cpu.r[1] = 2;
+        },
+        [&](Cpu& cpu, Bus&, uint32_t& detail) {
+            for (int i = 0; i < 4; i++) cpu.step();
+            bool ok = (cpu.r[0] == (uint32_t)(int32_t)-3) &&
+                       (cpu.r[1] == (uint32_t)(int32_t)-1) &&
+                       (cpu.r[3] == 3) && (cpu.r[2] == 0x77) &&
+                       cpu.thumb && (cpu.mode() == Cpu::MODE_USR);
+            detail = (cpu.r[0] & 0xFFFFFF) | ((cpu.r[3] & 0xF) << 24) |
+                     (cpu.thumb ? 0x100 : 0) |
+                     ((cpu.mode() == Cpu::MODE_USR) ? 0x200 : 0);
+            return ok;
+        });
+
+    // ---- hand_svc_noop: a SWI other than #6 is a no-op (registers survive) --
+    // ARM swi #0x050000 (number 5) -> the native side does nothing; r0/r1 are
+    // unchanged and execution returns cleanly. (Blocking IntrWait semantics
+    // need timers/IME -- Step 08/13 scope.)
+    handRun("hand_svc_noop",
+        [&](Cpu& cpu, Bus& bus) {
+            const uint32_t VEC = EWRAM_BASE + 0x8000;
+            bus.write32(EWRAM_BASE,     0xEF050000u, 0);  // ARM: swi #0x050000
+            bus.write32(EWRAM_BASE + 4, 0xE3A03077u, 0);  // ARM: mov r3,#0x77
+            bus.write32(VEC + 0x08,     0xE1B0F00Eu, 0);  // SVC handler: movs pc,lr
+            cpu.vectorBase = VEC;
+            cpu.cpsr = 0x10;
+            cpu.thumb = false;
+            cpu.r[0] = 0x1234;
+            cpu.r[1] = 0x5678;
+        },
+        [&](Cpu& cpu, Bus&, uint32_t& detail) {
+            for (int i = 0; i < 5; i++) cpu.step();
+            bool ok = (cpu.r[0] == 0x1234) && (cpu.r[1] == 0x5678) &&
+                       (cpu.r[3] == 0x77) && (cpu.mode() == Cpu::MODE_USR);
+            detail = (cpu.r[0] & 0xFFFF) | ((cpu.r[3] & 0xFF) << 16) |
+                     ((cpu.mode() == Cpu::MODE_USR) ? 0x1000000 : 0);
+            return ok;
+        });
+
     std::printf("[cpu-thumb] TOTAL %d/%d cases passed, %d assert failures\n",
-                totalPass, g_num_cpu_thumb_cases + 4, assertFails);
+                totalPass, g_num_cpu_thumb_cases + 7, assertFails);
     std::printf("[cpu-thumb] CHECKSUM %016llx\n", (unsigned long long)checksum);
     return (totalFail == 0 && assertFails == 0) ? 0 : 1;
 }

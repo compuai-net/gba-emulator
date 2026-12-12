@@ -68,6 +68,9 @@ struct Cpu {
     // Exception return helper: a MOVS/SUBS that writes PC in a banked mode
     // restores CPSR from that mode's SPSR (and re-syncs the thumb flag).
     void restoreCpsrOnReturn();
+    // Native SWI #6 (Div) service -- see cpu.cpp. Invoked from the SWI trap
+    // paths (ARM + Thumb) when the SWI number is 6 (BIOS-less bridge).
+    void svcDiv();
 
     // CPSR condition-flag helpers.
     bool flagN() const { return (cpsr >> 31) & 1; }
