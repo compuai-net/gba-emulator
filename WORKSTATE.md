@@ -865,3 +865,39 @@ RGB555/OBJ-Tile-Fixes). Vor dem Pull „76 geänderte Dateien" = reine CRLF↔LF
 Crashs (Ring-Dump mit capstone disen) oder (b) WSL-Build gegen dieselbe
 ROM laufen lassen, um die Linux/Windows-Diskrepanz einzugrenzen.
 Eric entscheidet.
+
+## Session 2026-12-12 (Linux): Pull fda5119 + Lessons aus der Windows-Session
+
+**Pull:** a5796fa → fda5119 (fast-forward, 3 Commits der Windows-Session:
+34cdd01 Doku, 95528ee CMake-MSVC-Zweig, fda5119 Doku SpongeBob-Crash).
+Der MSVC-Fix (`if(MSVC) /W4 /utf-8`) ist damit COMMITTET — die frühere
+Overwrite-Gefährdung (lokaler Fix vs. Pull) ist erledigt.
+
+**Linux-Verifikation nach Pull (dieser Workspace):** Clean-Configure +
+Voll-Build OK, `run-tests.sh` → **all ROMs OK (golden-verified)**. Der
+MSVC-Zweig ist rein additiv, der Nicht-MSVC-Pfad unverändert.
+
+**Lessons aus den Windows-Changes (übernommen):**
+1. *CRLF-Drift vor dem Pull prüfen:* 76 „geänderte Dateien" waren reine
+   CRLF↔LF-Drift; `git diff --ignore-cr-at-eol` zeigte nur die echte Änderung.
+   Nie auf `git status`-Masse unter Windows-Checkout hinweg entscheiden.
+2. *Pre-existing vs. Regression per A/B:* identisches geparktes
+   Heartbeat-Muster (pc=0xfffffff8/sp=0 bitgleich) im ALTERN Build beweist,
+   dass der SpongeBob-Boot-Crash auf Windows vor dem Pull existierte.
+3. *Audio-Pfad unabhängig verifizieren:* synthetisches psg.gba (93,8 %
+   non-zero WAV + golden-identisches PNG) statt des kommerziellen Titels —
+   der crasht ja auf Windows komplett. Kontroll-ROMs antes commercial-ROM.
+4. *Arg-Reihenfolge `gba_api_tests`:* 3. Arg ist psg.gba, nicht keys.gba —
+   Vertauschung erzeugt 5 Schein-Fails.
+5. *GUI-`--screenshot` = ROHER 240×160-Framebuffer als P6-PPM*, pixel-
+   identisch zur CLI-PNG-Formel (0/38400) — GUI-Renderpfad damit headless
+   verifizierbar.
+
+**Offener Punkt (aus Windows-Session, hier nicht reproduzierbar):**
+Linux rendert SpongeBob (mauven Ladebildschirm, hier verifiziert), die
+Windows-Binaries rendern schwarz+still mit frühem Bad-PC-Crash. Da der
+Crash pre-existing ist, Verdacht: MSVC-spezifisches UB (uninitialisierter
+Speicher/Stack-Layout/Strict-Aliasing) im Core. Nächstes candidates:
+(a) Ring-Dump mit capstone disen → Bad-PC root-causen, oder
+(b) ROM-Identität Linux↔Windows einengen (identisches ROM, beide Builds,
+Frames 1-600 Pixelweise vergleichen).
