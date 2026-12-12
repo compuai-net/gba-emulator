@@ -103,6 +103,7 @@ int gba_run(const Config& cfg, Result& res) {
         uint32_t c = cpu.step();
         if (c == 0) break;               // defensive: never spin forever
         ppu.step(c);
+        bus.stepTimers(c);               // Step 06: timers run on the master clock
         // Audio: silence until the APU (Step 10); keep the ring drained so
         // the WAV output stays deterministic.
         // ~802 silent samples per frame (48 kHz / ~59.73 Hz).

@@ -54,7 +54,9 @@ uint32_t Bus::read32(uint32_t a, uint32_t pc, bool trace) {
         for (int i = 0; i < 4; i++)  // byte-wise: defensive on unaligned reads
             v |= ((uint32_t)iwram_[(idx + i) & 0x7FFF]) << (8 * i);
     } else if (IS_IO) {         // IO regs: table-driven MMIO registry (Step 03)
-        mmio_.read(a, 4, &v);
+        // Step 06: the timer window is owned by the Timers block (live counters).
+        if (a >= 0x04000100u && a < 0x04000110u) v = timers_.onRead(a, 4);
+        else mmio_.read(a, 4, &v);
     } else if (IS_PALETTE) {
         v = palette_[(a & 0x3FE) >> 1];
     } else if (IS_VRAM) {
@@ -101,6 +103,8 @@ uint16_t Bus::read16(uint32_t a, uint32_t pc, bool trace) {
             v = (uint16_t)((t & 0xFFF8u) | ppu_->dispstatFlags());
         } else if (ppu_ && a == 0x04000006u) {
             v = (uint16_t)ppu_->line();
+        } else if (a >= 0x04000100u && a < 0x04000110u) {
+            v = (uint16_t)timers_.onRead(a, 2);           // Step 06: live counters
         } else {
             uint32_t t = 0; mmio_.read(a, 2, &t); v = (uint16_t)t;
         }
@@ -137,6 +141,8 @@ uint8_t Bus::read8(uint32_t a, uint32_t pc, bool trace) {
             v = (uint8_t)((t & 0xF8u) | ppu_->dispstatFlags());
         } else if (ppu_ && a == 0x04000006u) {
             v = (uint8_t)(ppu_->line() & 0xFF);
+        } else if (a >= 0x04000100u && a < 0x04000110u) {
+            v = (uint8_t)timers_.onRead(a, 1);            // Step 06: live counters
         } else {
             uint32_t t = 0; mmio_.read(a, 1, &t); v = (uint8_t)t;
         }
@@ -166,7 +172,8 @@ void Bus::write32(uint32_t a, uint32_t v, uint32_t pc) {
         for (int i = 0; i < 4; i++)
             iwram_[(idx + i) & 0x7FFF] = (uint8_t)(v >> (8 * i));
     } else if (IS_IO) {
-        mmio_.write(a, 4, v);
+        if (a >= 0x04000100u && a < 0x04000110u) timers_.onWrite(a, v, 4);  // Step 06
+        else mmio_.write(a, 4, v);
         if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT bit0=0
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 4);
     } else if (IS_PALETTE) {
@@ -197,6 +204,7 @@ void Bus::write16(uint32_t a, uint16_t v, uint32_t pc) {
         // only write enables/LYC (bits 3-15). VCOUNT is RO.
         if (ppu_ && a == 0x04000004u) mmio_.write(a, 2, (uint16_t)(v & 0xFFF8u));
         else if (ppu_ && a == 0x04000006u) { /* RO */ }
+        else if (a >= 0x04000100u && a < 0x04000110u) timers_.onWrite(a, v, 2);  // Step 06
         else mmio_.write(a, 2, v);
         if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT bit0=0
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 2);
@@ -221,7 +229,8 @@ void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
     } else if (IS_IWRAM_MIRROR) {
         iwram_[IWRAM_MIRROR_IDX & 0x7FFF] = v;
     } else if (IS_IO) {
-        mmio_.write(a, 1, v);
+        if (a >= 0x04000100u && a < 0x04000110u) timers_.onWrite(a, v, 1);  // Step 06
+        else mmio_.write(a, 1, v);
         if (a == 0x4000301u && (v & 1u) == 0) requestHalt();   // HALTCNT=0 -> halt
         if (a >= 0x40000B0u && a < 0x40000E0u) dma_.onWrite(a, v, 1);
     } else if (IS_PALETTE) {

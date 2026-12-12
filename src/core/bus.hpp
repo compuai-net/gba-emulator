@@ -5,6 +5,7 @@
 #include <functional>
 #include "mmio.hpp"
 #include "dma.hpp"
+#include "timers.hpp"
 
 namespace gba {
 
@@ -15,7 +16,7 @@ using MemTraceFn = std::function<void(uint32_t addr, uint32_t val, int size, uin
 
 class Bus {
 public:
-    Bus() : dma_(this) {}
+    Bus() : dma_(this), timers_(this) {}
     bool loadRom(const std::string& path);
     uint32_t read32(uint32_t addr, uint32_t pc, bool trace = true);
     uint16_t read16(uint32_t addr, uint32_t pc, bool trace = true);
@@ -48,6 +49,10 @@ public:
     void attachPpu(Ppu* p) { ppu_ = p; }
     // Step 06: DMA engine (pulled forward from Step 09 -- see dma.hpp).
     Dma& dma() { return dma_; }
+    // Step 06: timer block (pulled forward from Step 08 -- see timers.hpp).
+    // The frame loop must call stepTimers() with every CPU cycle slice.
+    Timers& timers() { return timers_; }
+    void stepTimers(uint64_t cycles) { timers_.step(cycles); }
 
 private:
     uint8_t ewram_[0x40000] = {};
@@ -62,6 +67,7 @@ private:
     Ppu* ppu_ = nullptr;                    // Step 06 (optional)
     bool haltReq_ = false;                  // Step 06: HALTCNT write latch
     Dma dma_;                               // Step 06 (owns Bus* backref)
+    Timers timers_;                         // Step 06 (owns Bus* backref)
 
     void traceMem(uint32_t a, uint32_t v, int s, uint32_t pc, bool isWrite);
     bool inMmio(uint32_t a) const { return a >= 0x04000000 && a < 0x06000000; }
