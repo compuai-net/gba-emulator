@@ -418,6 +418,35 @@ uint32_t Cpu::stepArm() {
             }
             cost = 2;
         }
+        else if (((w >> 25) & 7) == 0 && ((w >> 22) & 1) &&
+                 (b7_4 == 0xB || b7_4 == 0xD || b7_4 == 0xF)) {
+            // ===== halfword / signed single transfer, IMMEDIATE offset =====
+            // Class (keystone+capstone verified, ARMv4T): bits[27:25]=000, bit22=1,
+            // bits[7:4]=1011/1101/1111 select LDRH/STRH (0xB), LDRSB (0xD), LDRSH (0xF).
+            // bit24=P, bit23=U, bit21=W, bit20=L.  Offset = bits[11:8]*16 + bits[3:0]
+            // (imm4H:imm4L, range 0x00-0xFF; bits[7:4] is a fixed 1011 marker, so
+            // offsets >= 0x100 are not encodable -- keystone rejects them).
+            // Step 06 bug: post-indexed (P=0) forms have bits[27:24]=0000 and were
+            // previously gated inside the b27_24==1 block -> silently no-oped
+            // (scroll.gba tilemap fill never stored).  Handled here instead.
+            bool P = (w >> 24) & 1, U = (w >> 23) & 1, Wb = (w >> 21) & 1,
+                 L = (w >> 20) & 1;
+            uint32_t rnIdx = (w >> 16) & 0xF, rt = (w >> 12) & 0xF, rn = r[rnIdx];
+            uint32_t offset = ((w >> 8) & 0xF) * 16u + (w & 0xF);
+            uint32_t memAddr = P ? (U ? rn + offset : rn - offset) : rn;
+            if (L) {
+                uint32_t result;
+                if (b7_4 == 0xB)      result = bus->read16(memAddr, addr);
+                else if (b7_4 == 0xD) result = (uint32_t)(int32_t)(int8_t)bus->read8(memAddr, addr);
+                else                  result = (uint32_t)(int32_t)(int16_t)bus->read16(memAddr, addr);
+                if (rt == 15) next = result; else r[rt] = result;
+            } else {
+                if (b7_4 == 0xB) bus->write16(memAddr, (uint16_t)(r[rt] & 0xFFFF), addr);
+            }
+            if (!P) r[rnIdx] = U ? rn + offset : rn - offset;   // post: writeback
+            else if (Wb) r[rnIdx] = memAddr;                     // pre: if W
+            cost = 2;
+        }
         else if (b27_24 == 0xA || b27_24 == 0xB) {
             // ================= B / BL =================
             uint32_t imm24 = w & 0xFFFFFF;
@@ -449,13 +478,21 @@ uint32_t Cpu::stepArm() {
                 else               { loaded = bus->read32(memAddr, addr, true);
                                      bus->write32(memAddr, r[rm], addr); }
                 r[rd] = loaded; cost = 3;
-            } else if (b7_4 == 0xB || b7_4 == 0xD || b7_4 == 0xF) {
-                // ---- halfword / signed single transfer ----
-                bool P = (w >> 24) & 1, U = (w >> 23) & 1, Wb = (w >> 21) & 1,
-                     L = (w >> 20) & 1;
-                uint32_t rnIdx = (w >> 16) & 0xF, rt = (w >> 12) & 0xF, rn = r[rnIdx];
-                uint32_t offset = ((w >> 8) & 0xF) * 16u + (w & 0xF);
-                uint32_t memAddr = P ? (U ? rn + offset : rn - offset) : rn;
+            } else if (!((w >> 22) & 1) &&
+                       (b7_4 == 0xB || b7_4 == 0xD || b7_4 == 0xF)) {
+                // ---- halfword / signed single transfer, REGISTER offset ----
+                // bits[27:24]=0001, bit22=0, bits[7:4]=1011/1101/1111.  ARMv4T
+                // has NO shifted register offset for halfword forms (keystone
+                // rejects `strh r0,[r1,r2,lsl #2]` in ARM mode): memAddr =
+                // U ? Rn+Rm : Rn-Rm, U=bit23, L=bit20, Rm=[3:0].
+                // Encoding-verified (keystone/capstone); not hardware-tested.
+                // No collision with the dp fall-through below: register-form
+                // operand2 has bit4==0, so bits[7:4] is always EVEN and can
+                // never be 0xB/0xD/0xF.
+                bool U = (w >> 23) & 1, L = (w >> 20) & 1;
+                uint32_t rnIdx = (w >> 16) & 0xF, rt = (w >> 12) & 0xF;
+                uint32_t rm = w & 0xF;
+                uint32_t memAddr = U ? r[rnIdx] + r[rm] : r[rnIdx] - r[rm];
                 if (L) {
                     uint32_t result;
                     if (b7_4 == 0xB)      result = bus->read16(memAddr, addr);
@@ -465,8 +502,6 @@ uint32_t Cpu::stepArm() {
                 } else {
                     if (b7_4 == 0xB) bus->write16(memAddr, (uint16_t)(r[rt] & 0xFFFF), addr);
                 }
-                if (!P) r[rnIdx] = U ? rn + offset : rn - offset;
-                else if (Wb) r[rnIdx] = memAddr;
                 cost = 2;
             } else if (((w >> 24) & 0xF) == 0x1 && !((w >> 23) & 1) && !((w >> 21) & 1) &&
                        !((w >> 20) & 1) && ((w >> 16) & 0xF) == 0xF && ((w >> 4) & 0xFF) == 0) {

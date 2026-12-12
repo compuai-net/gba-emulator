@@ -107,6 +107,39 @@ C("tr_ldr_reg_off", ["str r0,[r1,r2]","ldr r3,[r1,r2]"],
   [(A_REG,3,0x55555555)], initR=[0x55555555,DATA,8]+[0]*13)
 C("tr_ldr_reg_off_shift", ["str r0,[r1,r2,lsl #2]","ldr r3,[r1,r2,lsl #2]"],
   [(A_REG,3,0x66666666)], initR=[0x66666666,DATA,1]+[0]*13)
+
+# ---- halfword / signed family, ALL indexing modes (Step 06 CPU fix) --------
+# scroll.gba exposed two silent no-ops: post-indexed (P=0 -> bits[27:24]=0000)
+# forms never reached the halfword handler, and register-offset forms (bit22=0)
+# were mis-decoded as immediate.  Encodings verified with keystone+capstone.
+# NOTE: post-indexed transfers access [Rn] itself; the writeback adds/subtracts
+# the offset afterwards.
+C("tr_strh_post", ["strh r0,[r1],#4"],
+  [(A_MEM16,DATA,0xABCD),(A_REG,1,DATA+4)], initR=[0xABCD,DATA]+[0]*14)
+C("tr_ldrh_post", ["ldrh r0,[r1],#4"],
+  [(A_REG,0,0x5678),(A_REG,1,DATA+4)], initR=[0,DATA]+[0]*14,
+  preset=[(DATA,0x5678)])
+C("tr_strh_post_neg", ["strh r0,[r1],#-4"],
+  [(A_MEM16,DATA+8,0x7777),(A_REG,1,DATA+4)], initR=[0x7777,DATA+8]+[0]*14)
+C("tr_ldrsb_post", ["ldrsb r0,[r1],#4"],
+  [(A_REG,0,0xFFFFFF80),(A_REG,1,DATA+4)], initR=[0,DATA]+[0]*14,
+  preset=[(DATA,0x80)])
+C("tr_ldrsh_post", ["ldrsh r0,[r1],#4"],
+  [(A_REG,0,0xFFFF8000),(A_REG,1,DATA+4)], initR=[0,DATA]+[0]*14,
+  preset=[(DATA,0x8000)])
+C("tr_strh_pre_wb", ["strh r0,[r1,#4]!"],
+  [(A_MEM16,DATA+4,0x3344),(A_REG,1,DATA+4)], initR=[0x3344,DATA]+[0]*14)
+C("tr_ldrh_pre_wb", ["ldrh r0,[r1,#4]!"],
+  [(A_REG,0,0x1122),(A_REG,1,DATA+4)], initR=[0,DATA]+[0]*14,
+  preset=[(DATA+4,0x1122)])
+C("tr_strh_reg", ["strh r0,[r1,r2]"],
+  [(A_MEM16,DATA+6,0xBEEF)], initR=[0xBEEF,DATA,6]+[0]*13)
+C("tr_ldrh_reg", ["ldrh r0,[r1,r2]"],
+  [(A_REG,0,0xCAFE)], initR=[0,DATA,6]+[0]*13, preset=[(DATA+6,0xCAFE)])
+C("tr_strh_reg_neg", ["strh r0,[r1,-r2]"],
+  [(A_MEM16,DATA,0xF00D)], initR=[0xF00D,DATA+8,8]+[0]*13)
+C("tr_ldrsb_reg", ["ldrsb r0,[r1,r2]"],
+  [(A_REG,0,0xFFFFFF80)], initR=[0,DATA,4]+[0]*13, preset=[(DATA+4,0x80)])
 # ---- LDM / STM (acceptance: LDM with PC in list) ---------------------------
 C("stm_ia_wb", ["stmia r4!,{r0,r1,r2,r3}"],
   [(A_MEM32,DATA,1),(A_MEM32,DATA+4,2),(A_MEM32,DATA+8,3),(A_MEM32,DATA+12,4),

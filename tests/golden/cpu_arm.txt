@@ -33,6 +33,17 @@
 [cpu-arm] tr_ldr_no_wb           PASS  (2/2 asserts)
 [cpu-arm] tr_ldr_reg_off         PASS  (1/1 asserts)
 [cpu-arm] tr_ldr_reg_off_shift   PASS  (1/1 asserts)
+[cpu-arm] tr_strh_post           PASS  (2/2 asserts)
+[cpu-arm] tr_ldrh_post           PASS  (2/2 asserts)
+[cpu-arm] tr_strh_post_neg       PASS  (2/2 asserts)
+[cpu-arm] tr_ldrsb_post          PASS  (2/2 asserts)
+[cpu-arm] tr_ldrsh_post          PASS  (2/2 asserts)
+[cpu-arm] tr_strh_pre_wb         PASS  (2/2 asserts)
+[cpu-arm] tr_ldrh_pre_wb         PASS  (2/2 asserts)
+[cpu-arm] tr_strh_reg            PASS  (1/1 asserts)
+[cpu-arm] tr_ldrh_reg            PASS  (1/1 asserts)
+[cpu-arm] tr_strh_reg_neg        PASS  (1/1 asserts)
+[cpu-arm] tr_ldrsb_reg           PASS  (1/1 asserts)
 [cpu-arm] stm_ia_wb              PASS  (5/5 asserts)
 [cpu-arm] ldm_pc_branch          PASS  (1/1 asserts)
 [cpu-arm] stmdb                  PASS  (5/5 asserts)
@@ -43,5 +54,5 @@
 [cpu-arm] cond_eq_ne             PASS  (2/2 asserts)
 [cpu-arm] swp_word               PASS  (3/3 asserts)
 [cpu-arm] swpb_byte              PASS  (3/3 asserts)
-[cpu-arm] TOTAL 45/45 cases passed, 0 assert failures
-[cpu-arm] CHECKSUM 3122a4f1daf1bda6
+[cpu-arm] TOTAL 56/56 cases passed, 0 assert failures
+[cpu-arm] CHECKSUM 6f9a221054d99193
