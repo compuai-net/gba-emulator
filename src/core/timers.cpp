@@ -45,6 +45,10 @@ void Timers::step(uint64_t cycles) {
             if (++T.counter == 0) {                       // 0xFFFF wrapped
                 T.counter = T.reload;
                 T.overflows++; ovfTotal[i]++;
+                // Step 10: the DMA-sound FIFOs replay one 8-bit sample per
+                // overflow of their selected timer (SOUNDCNT_H bit 10/14) --
+                // regardless of the Timer IRQ-enable bit.
+                bus_->soundTimerOverflow(i);
                 // GBATEK TMxH bit 6 = Timer IRQ Enable. Bit 2 is the
                 // count-up/cascade flag -- testing bit 2 here (the old code)
                 // missed "IRQ on without cascade" and fired spurious IRQs for

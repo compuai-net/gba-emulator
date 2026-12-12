@@ -58,6 +58,10 @@ public:
     // The frame loop must call stepTimers() with every CPU cycle slice.
     Timers& timers() { return timers_; }
     void stepTimers(uint64_t cycles) { timers_.step(cycles); }
+    // Step 10: sound-timer overflow -> APU FIFO replay (one signed-8-bit
+    // sample per overflow of the FIFO's selected timer; GBATEK "DMA-Sound
+    // Playback Procedure").  which = timer index (0=TM0, 1=TM1 matter).
+    void soundTimerOverflow(int which);
 
 private:
     uint8_t ewram_[0x40000] = {};

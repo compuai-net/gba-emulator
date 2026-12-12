@@ -339,16 +339,65 @@ All three plan acceptance items are closed:
   unit tests per the plan note "stub target OK until Step 10").
 - .gitignore: added __pycache__/ (tests/asm bytecode).
 
-## Next (Step 10 channels -> 11-14)
-- Step 09 — DONE (this commit).
-- Step 10 remainder: APU channel 1-4 synthesis (CH0/CH1 direct sound: volume envelope,
-  frequency sweep, duty, length timer; CH2 8-bit wave RAM 16 banks; CH3 noise LFSR;
-  mixer -> 48 kHz; FIFO half-empty IRQs). Acceptance: sound test ROMs -> golden WAV+md5,
-  real-game music recognizable, no FIFO deadlock in repeated-DMA music loops (stress ROM).
-  FIFO reset/trigger machinery + dma3stream integration already landed via Step 09.
-- Step 11 (cart saves), 12 (savestates), 13 (compat/perf incl. SpongeBob title),
-  14 (GUI/SDL2).
-- Step-07 remainder still open per plan: affine OBJs (rot/scal), mid-frame DISPCNT
-  switching, window IRQ, mosaic. Follow-up commits.
-- SpongeBob commercial title — STILL BLOCKED (loading/audio state machine); needs the
-  Step-10 channel synthesis + audio feed to progress; Step 13 / deep RE as fallback.
+### Step 10a — APU FIFO rework to GBATEK + timer-driven replay (DONE, verified 2026-12-12)
+The first Step-10 pull-forward had modelled the sound FIFO as 16x s16 samples
+consumed by the 48 kHz sampleTick().  A live GBATEK fetch (problemkaputt.de,
+2026-12-12) + a SpongeBob MMIO trace proved three things wrong:
+1. **FIFO samples are SIGNED 8-BIT** ("signed 8bit data, ie. -128..+127"),
+   capacity 32 bytes ("8 x 32bit"), writes push bytes low-to-high.  PROOF:
+   SpongeBob's software mixer streams packed 8-bit samples via 32-bit sound
+   DMA words -- 13,021/13,181 FIFO_B writes over 50 frames are non-zero with
+   repeating-byte patterns (0xfcfcfcfc = 4x -4, 0xfbfbfbfb = 4x -5,
+   0xecec2c2c = +44,+44,-20,-20).  The old s16 reading misinterpreted every
+   sample.
+2. **Replay is TIMER-overflow-driven**, not sampleTick-driven: each overflow
+   of the FIFO's selected sound timer (SOUNDCNT_H bit 10 = A, bit 14 = B;
+   0=TM0/1=TM1) moves ONE 8-bit sample, independent of the Timer IRQ-enable
+   bit.  SpongeBob: SOUNDCNT_H=0xda06 -> B on TM1 (bit 14), TM1 = reload
+   0xfffe @ F/256 = 512-cycle overflow = 32.768 kHz.  Wiring: Timers::step
+   overflow -> Bus::soundTimerOverflow(i) -> Apu::onTimerOverflow (pops +
+   latches fifoCurA_/B_, zero-order hold into the 48 kHz mix).
+3. **SOUNDBIAS is 0x4000088**, not 0x86 (echoed only; the signed 16-bit WAV
+   needs no DC bias).
+Also in this increment: master-off now zeroes the PSG CNT slots (GBATEK
+"all PSG registers at 4000060h..4000081h are reset to zero"); fifoLow()
+threshold = the GBATEK half-empty point (<= 16 bytes = "4 x 32bit"), keeping
+the Step-09 DMA-enable gating.
+**Mixer (FIFO-only, Step 10a):** GBATEK "Max Output Levels" -- each FIFO
+spans the FULL range (+/-200h = +/-512: 8-bit sample x4, x2 at 50% volume
+bit), each PSG a QUARTER (+/-128, lands in Step 10b); six channels sum to
++/-600h (+/-1536) mapped onto 16-bit (x32768/1536).  Mono WAV = sum over the
+enabled pan sides (A:8/9, B:12/13).
+**VERIFY:** suite green (unit 89/89, PPU 88/88, DMA 31/31, APU 56/56 [37 ->
+56: byte order, timer consumption, Bus<->Timers<->APU integration, mix
+levels, PSG master-off reset]); all 21 pre-existing ROM goldens BYTE-IDENTICAL
+(silent ROMs unaffected).  **SpongeBob A/B (300 frames):** cycles IDENTICAL
+(84,268,800 -- no stall/hang); WAV now 95.1% non-zero (was 74.6%), peak 13824
+(was railed +/-32768 = clipped garbage), FFT shows structured low tones
+(~40 Hz fundamental + harmonics 45-50/80-85/135-145 Hz) = real audio, not
+noise; display unchanged (mauve backdrop + partial shapes -- still parked in
+the loading state machine, the known Step 10b/13 blocker).
+
+## Next (Step 10b PSG channels -> 11-14)
+- Step 09 — DONE (6359321).  Step 10a — DONE (this commit).
+- **Step 10b (next):** PSG channel synthesis per the live GBATEK fetch:
+  CH1 tone+sweep (0x60 sweep: shift 0-2 / dir 3 / time 4-6; 0x62 len 0-5 +
+  duty 6-7 + envelope 8-15; 0x64 freq 0-10 = 131072/(2048-n) Hz + len-flag
+  14 + restart 15), CH2 tone (0x68 = CH1's 0x62 layout, 0x6C freq/ctrl),
+  CH3 wave (0x70 bank/dim/off, 0x72 len+volume 13-15/force 15, 0x74 sample
+  rate 2097152/(2048-n); WAVE RAM 0x90-0x9F x2 banks, 128-bit shift register,
+  nibble order per-reg [7:4],[3:0],[15:12],[11:8]), CH4 noise (0x78 len+env,
+  0x7C r 0-2 / width 3 / s 4-7; freq = 524288/r/2^(s+1); LFSR out=old-bit0,
+  X>>=1, XOR 0x60/0x6000 on old-bit0, init 0x40/0x4000, period 127/32767).
+  Mixer: add the four PSG channels (+/-128 domain) with SOUNDCNT_L volume
+  (0-7 L/R) + enable (8-15) and SOUNDCNT_H PSG volume (25/50/100%);
+  SOUNDCNT_X ON flags (bits 0-3).  Acceptance: sound test ROM -> golden WAV,
+  no FIFO deadlock stress.
+- Step 10c/d: FIFO stress ROM (repeated-DMA music loop, no deadlock),
+  SpongeBob music recognisability.
+- Step 11 (cart saves), 12 (savestates), 13 (compat/perf incl. SpongeBob
+  title), 14 (GUI/SDL2).
+- Step-07 remainder still open per plan: affine OBJs (rot/scal), mid-frame
+  DISPCNT switching, window IRQ, mosaic. Follow-up commits.
+- SpongeBob commercial title — STILL BLOCKED (loading/audio state machine);
+  needs the Step 10b PSG synthesis + audio feed to progress.

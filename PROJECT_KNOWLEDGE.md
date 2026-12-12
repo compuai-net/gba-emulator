@@ -436,3 +436,38 @@ phase (stripe period 2 px: shifts 10 and 20 px are both even) — compare odd/ev
 - **Trace-grep gotcha:** IF-clear counts must anchor on `MMIO W addr=0x4000202 ... val=0xN `;
   an unanchored `val=0xN ` also matches MMIO R lines (1600 reads got double-counted as
   3200 "clears" — chased a phantom bug until the accounting was redone with MMIO W/R split).
+
+### Step 10a — APU FIFO rework to GBATEK + timer-driven replay (DONE, verified 2026-12-12)
+- **GBATEK sound facts (live fetch problemkaputt.de/gbatek.htm, 2026-12-12),**
+  all pinned by apu_test (56 checks):
+  * FIFO A/B (0x40000A0/0A4): 32-byte rings of SIGNED 8-BIT samples; a write
+    pushes its bytes low-to-high (8-bit=1, 16-bit=2, 32-bit=4 samples).
+    Capacity 32 bytes; drops when full.
+  * Replay: each overflow of the selected sound timer (SOUNDCNT_H bit 10 = A,
+    bit 14 = B; 0=TM0/1=TM1) moves ONE 8-bit sample -- independent of the
+    Timer IRQ-enable bit.  Wiring: Timers::step -> Bus::soundTimerOverflow ->
+    Apu::onTimerOverflow (pop + latch, zero-order hold into the 48 kHz mix).
+  * Refill request (fifoLow): enabled FIFO holding <= 16 bytes ("4 x 32bit").
+  * SOUNDCNT_X (0x84) bit 7 master; while off: PSG regs 0x60-0x7E zeroed,
+    FIFOs+latches reset.  SOUNDBIAS = 0x4000088 (NOT 0x86), echo-only.
+  * SOUNDCNT_H (0x82): bits 0-1 PSG vol (25/50/100%), 2/3 FIFO A/B vol
+    (50/100%), 8/9 A en R/L, 10 A timer, 11 A FIFO rst (edge), 12/13 B en,
+    14 B timer, 15 B FIFO rst (edge).
+  * SOUNDCNT_L (0x80): bits 0-2 PSG vol R (0-7), 4-6 PSG vol L, 8-11 PSG en R,
+    12-15 PSG en L (applied in Step 10b with the PSG synthesis).
+- **Mixer level model (GBATEK "Max Output Levels"):** FIFO spans FULL range
+  +/-512 (8-bit sample x4, x2 @50%), PSG channel spans QUARTER +/-128; six
+  channels sum +/-1536, mapped to 16-bit via x32768/1536.  Mono WAV = sum of
+  enabled pan sides.
+- **SpongeBob proof (50-frame MMIO trace):** software mixer streams packed
+  8-bit samples via 32-bit DMA words (0xfcfcfcfc = 4x -4 etc., 13,021/13,181
+  non-zero); SOUNDCNT_H=0xda06 once at boot (B on TM1 @32.768 kHz, A fed but
+  disabled, FIFO-rst bits 11+15 held high); TM1 reload 0xfffe @ F/256.
+- **SpongeBob A/B (300 frames):** cycles identical (84,268,800, no stall);
+  WAV 95.1% non-zero (was 74.6%), peak 13824 (was railed/clipped), FFT shows
+  structured ~40 Hz tones + harmonics; display unchanged (loading state).
+- **GBATEK channel-register map for Step 10b** (fetched, recorded in
+  WORKSTATE "Next"): CH1 0x60/62/64, CH2 0x68/6C, CH3 0x70/72/74 + WAVE RAM
+  0x90-0x9F (2 banks, 128-bit shift register, per-reg nibble order
+  [7:4],[3:0],[15:12],[11:8]), CH4 0x78/7C (LFSR out=old-bit0, XOR 0x60 /
+  0x6000, init 0x40/0x4000, period 127/32767).

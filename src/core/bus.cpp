@@ -260,4 +260,8 @@ void Bus::write8(uint32_t a, uint8_t v, uint32_t pc) {
     traceMem(a, v, 1, pc, true);
 }
 
+void Bus::soundTimerOverflow(int which) {
+    if (apu_) apu_->onTimerOverflow(which);
+}
+
 } // namespace gba
