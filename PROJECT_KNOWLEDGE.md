@@ -167,6 +167,16 @@
   STMDB-sp!/LDMIA-sp! slot symmetry the SpongeBob IWRAM boot-stub relies on; before the fix the ROM ran
   off into open bus. Verified with a 4-case harness + the full suite (unit 64, ARM 45, Thumb 43, PPU 44,
   DMA 20, dummy goldens all green).
-- SpongeBob boot state: boots past the IWRAM stub, then stalls in a HALT/idle wait loop (HALTCNT=0, spins
-  on a VBlank-driven flag). Needs CPU Halt mode + PPU VBlank/HBlank IRQ. Title screen NOT yet rendered =>
-  Step 06 acceptance NOT met. Dummy goldens re-recorded (CPU/PPU behavior changed); internally consistent.
+- CPU Halt mode + BIOS-less hand-off + audio-ring stall fix (469932f); halt wakes on IE&IF.
+- **Timer block TM0–TM3** (preset/control/counter/IRQ, 16-bit + prescaler + cascade) pulled forward from
+  Step 08 (d7846b1). This was the key to getting SpongeBob out of its HALT wait loop.
+- SpongeBob boot state (current diagnosis): the timer fix got the ROM out of the old HALT/idle loop. It now
+  boots far: programs timers + audio DMA channels, enables IME, sets DISPCNT (Mode 4), clears VRAM, loads a
+  palette, decompresses ~196 KB into EWRAM, and feeds audio FIFOs via DMA. Steady-state loop (200-frame MMIO
+  histogram) = re-arm DMA ch1/ch2 CNT_H (0x400000C6/0x400000D2) + read IE|IF (0x40000200) + clear IF
+  (0x40000202) — a pure audio-feed loop on the Timer2 IRQ; it polls NO key input, NO FIFO level, NO timer
+  counter. Graphics go ONLY into a VRAM working buffer (0x06014000+), NEVER into the Mode-4 framebuffer
+  (0x06000000/0x0600A000). After 30 000 frames (~500 s) the screen is still blank. Hypothesis: waits for
+  audio playback (or a VBlank-driven loading counter) before blitting => needs APU (Step 10) or deep RE.
+  Title screen NOT rendered => Step 06 acceptance NOT met; scope decision needed (homebrew goldens vs. pull
+  APU forward vs. Step 07). Dummy goldens re-recorded (CPU/PPU behavior changed); internally consistent.
