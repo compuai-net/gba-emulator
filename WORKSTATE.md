@@ -821,3 +821,47 @@ RGB555/OBJ-Tile-Fixes). Vor dem Pull „76 geänderte Dateien" = reine CRLF↔LF
 
 **Regeln comply:** `spongebob.gba` liegt außerhalb des Repos
 (`C:\Users\Eric\Downloads\...`) und wurde nie committet/kopiert.
+
+## Session 2026-12-12 (Windows, Fortsetzung): SpongeBob-Crash root-caught (pre-existing) + Audio-Pfad verifiziert
+
+- **Neues Diagnose-Tool:** `scripts/debug-rig.py` (untracked; nutzt die
+  env-gated `GBA_CORRUPT_WATCH`/`GBA_HEARTBEAT`-Diagnostik aus gba.cpp und
+  klassifiziert Läufe als PASS/WARN/FAIL). Kontrolllauf `scroll.gba` 300
+  Frames: PASS (Heartbeat gesund, ROM rendert).
+- **SpongeBob-Crash (NEUER Befund, aber PRE-EXISTING):** `build-win` (neuer
+  Build), 600 Frames: corrupt-watch meldet Bad-PC sehr früh in Boot —
+  Konsolenzeile „after 657 instrs", Ring-Dump
+  (`build/debug-rig-spongebob/corrupt.log`) endet bei Entry #291; die
+  Zahlen-Diskrepanz ist ungeklärt (Rig-/Log-Detail), der Befund ist
+  identisch. Danach parkt die CPU ab Frame 2 bei `pc=0xfffffff8`,
+  `sp=0`, `r0=0x108021bc` — alle ~300 Heartbeats bitgleich.
+- **A/B gegen den alten distribuierten Build**
+  (`Downloads\...\bin\gba_cli.exe`): identisches Heartbeat-Muster
+  (selbes geparktes pc/sp/r0), kein corrupt-watch (Feature jünger als
+  dieser Build). ⇒ **Der Crash ist pre-existing auf Windows, KEINE
+  Pull-Regression.** Das erklärt auch das vorher beobachtete
+  black+silent (beide Builds, 0/38400 Pixel-Diff): SpongeBob bootet auf
+  Windows in KEINEM der beiden Binaries sauber durch.
+- **Ring-Dump-Lesespur (für deep-RE, noch NICHT analysiert):** Boot via
+  0x8000000 (`ea00002e` → 0x80000c0), IWRAM-Kopier-Routine, dann
+  Execution in ROM-Bereichen (0x80a3f.., 0x9f2f7.., teils
+  cpsr=0x0 = User-Mode) bis Bad-PC 0xffffffdc. Capstone-Disassembly des
+  Rings = nächster Schritt, falls Eric am kommerziellen Titel weiter
+  arbeiten will.
+- **Windows-Audio-Pfad UNABHÄNGIG verifiziert:** `psg.gba` 300 Frames →
+  WAV 93,8 % non-zero, peak 10922; `psg.png` byte-identisch zu
+  `tests/golden/psg.png`. ⇒ APU→Ring→WAV funktioniert auf Windows; das
+  SpongeBob-Silence ist Folge des frühen Crashs, nicht des Audio-Pfads.
+  (scroll.gba ist per Design stumm — sein Lauf beweist den Audio-Pfad
+  nicht; psg.gba schon.)
+- **GUI:** PID 39040 (`gba_gui` + spongebob.gba) läuft weiter; Stats-Log
+  erscheint erst beim Exit (bekanntes Verhalten, kein Fehler).
+- **Linux-vs-Windows-Diskrepanz bleibt offen:** der Linux-Lauf (mauven
+  Ladebildschirm, 95,1 % WAV) ist gegen diese Windows-Binaries nicht
+  prüfbar (keine Linux-Runtime in dieser Session; ROM-Identität über
+  Umgebungen ungeprüft).
+
+**Nächster Schritt (Vorschlag):** entweder (a) deep-RE des SpongeBob-Boot-
+Crashs (Ring-Dump mit capstone disen) oder (b) WSL-Build gegen dieselbe
+ROM laufen lassen, um die Linux/Windows-Diskrepanz einzugrenzen.
+Eric entscheidet.

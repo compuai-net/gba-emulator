@@ -714,3 +714,20 @@ All four PSG channels per the live GBATEK fetch (problemkaputt.de/gbatek.htm,
 - SpongeBob (kommerziell) bleibt AUSSERHALB des Repos (`Downloads\...\bin\`);
   auf Windows rendert diese ROM-Stand black+silent — per A/B gegen den
   distributed Build verifiziert: keine Pull-Regression (0/38400 Pixel-Diff).
+
+## SpongeBob-Crash auf Windows (root-caught, pre-existing)
+- `scripts/debug-rig.py` (env-gated Diagnostik-Rig): SpongeBob bootet auf
+  Windows in KEINEM der Binaries sauber — corrupt-watch: Bad-PC sehr früh
+  (~300–657 Instrs, Ring-Dump `build/debug-rig-spongebob/corrupt.log`),
+  danach Open-Bus-Park bei pc=0xfffffff8/sp=0 ab Frame 2.
+- A/B gegen den alten distribuierten Build: identisches geparktes
+  Heartbeat-Muster (pc/sp/r0 bitgleich) ⇒ Crash pre-existing,
+  KEINE Pull-Regression.
+- Windows-Audio-Pfad unabhängig verifiziert: psg.gba → WAV 93,8 %
+  non-zero, peak 10922, PNG byte-identisch zum Golden (der Rubrik
+  „Windows-Betrieb" zufolge ist das der Beweis, dass APU→Ring→WAV
+  auf Windows funktioniert).
+- Offene Diskrepanz: Linux-Umgebung (WORKSTATE) renderte mauve + Ton;
+  ROM-Identität Linux-vs-Windows ungeprüft.
+- `scripts/debug-rig.py` selbst ist untracked; Entscheidung, ob es ins
+  Repo soll, liegt bei Eric.
