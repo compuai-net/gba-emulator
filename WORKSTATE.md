@@ -101,6 +101,48 @@ supported by this evidence. Next lever: root-cause the IRQ storm (which IF bit, 
 sets/clears it; shim vs PPU vs Bus), then re-assess. Deep RE / Step 10 APU remain
 fallbacks.
 
+## IRQ storm ROOT-CAUSED (2026-12-12)
+Supersedes the "NOT yet root-caused" IRQ-storm analysis above. Root cause found by
+disassembly + step-level tracing of the SpongeBob IWRAM code (12 diagnostic harnesses
+/workspace/irqdiag*.cpp; pre-overwrite originals saved to /workspace/dump_*.bin).
+
+The storm = the game's SOFTWARE AUDIO MIXER running away and overwriting the VBlank
+IRQ handler in IWRAM:
+1. Audio engine (IWRAM `mix_channel` @ 0x3004aa8, called from @ 0x3004c64) calls the
+   software stereo resampler @ 0x30049d0. It reads samples from EWRAM 0x2007895 and
+   mixes into dst=0x3000800 (IWRAM) with volume coeffs r8=12 / r7=4 (this is the same
+   job struct {..,dst=0x2007895,..} seen in the earlier trace).
+2. The resampler's loop-exit counter `lr` (the "sample count" arg, sourced from the
+   caller's [fp,#-0x30]) is **0**. The loop's only real exit is `subs lr,#1 / bne`;
+   lr=0 wraps to 0xFFFFFFFF => ~4e9 iterations instead of a few hundred. (cmp/bge and
+   subs/bne verified CORRECT by step-trace — the runaway is DATA-driven, not a CPU
+   mis-execution.)
+3. Every iteration writes a stereo pair (`strh [r4]` + `strh [r4,#2]`) then `r4 += 4`.
+   The dst pointer ploughs up through IWRAM.
+4. At frame ~6 (~cycle 1.71M) r4 reaches 0x3003d00 — the IRQ-handler region — and
+   overwrites the VBlank dispatcher at 0x3003d30 (handler ptr 0x3007ffc -> 0x3003d30)
+   with audio sample bytes ("garbage" instructions e3632f49 / e21b7f4a / ...).
+5. VBlank IRQ -> jump to 0x3003d30 -> the garbage handler never clears the VBlank IF
+   => ~315 kHz storm, >1M handler invocations / 200 frames. (Explains the earlier
+   "handler writes 0xbb / never writes IF" and the corrupt-SP observations.)
+
+Count=0 origin: `count = min([audio_struct+0x12c], max_samples)`; the guard
+`cmp r6,#0 / ble skip` (0x3004c50-60) only checks max (r6), NOT availability. The
+"available samples" field [arg0+0x12c] reads **0** in our emulator => mix_channel(0) is
+still called => runaway.
+
+VERDICT: **EMULATOR BUG, not a game bug.** SpongeBob BfBB is a released, playable
+title; on real hardware / accurate emulators the available-samples field is non-zero,
+the mix terminates after a few hundred samples, and dst never nears 0x3003d00. Our
+emulator's audio-engine state (the +0x12c field) is wrong/zero.
+
+NEXT LEVER: find WHY [audio+0x12c] is 0 — i.e. how the game's audio engine tracks
+"samples available" (audio-DMA/FIFO feed vs. a software counter) and why our emulation
+leaves it at 0. Candidate: incomplete audio-DMA/FIFO feeding (ties to the Step 10 APU
+work) or a state field we never update. Diagnostic instrumentation (Timers::ovfTotal)
+added for this investigation; full suite still green (unit 85/85, ARM 56/56, Thumb 43/43,
+PPU 44/44, DMA 20/20, goldens byte-identical).
+
 ## Facts
 - Correct GBA map: EWRAM 0x02000000 (256K), IWRAM 0x03000000 (32K), IO 0x04000000, Palette 0x05000000,
   VRAM 0x06000000, OAM 0x07000000, ROM 0x08000000.
@@ -119,8 +161,10 @@ fallbacks.
   SpongeBob audio gate; B = accept the partial Step 06 ((a)+(b) done, (c) documented
   as blocked) and move to Step 07. The post-fix re-measurement shows A's premise
   (audio gate) is WRONG — the blocker is the IRQ storm + corrupt SP/pointers. An APU
-  would not unblock (c). Recommendation: root-cause the IRQ storm (the real blocker)
-  as the next focused effort, OR proceed to B (Step 07). The APU stays properly home
-  in Step 10; SpongeBob (c) is deferred until the storm is fixed. Awaiting user
-  confirmation since the new evidence changes the A/B plan.
+  would not unblock (c). **UPDATE (root-cause done):** the IRQ storm is now
+  root-caused — it is the runaway software audio mixer (count=0) overwriting the
+  VBlank handler; an EMULATOR-side audio-state bug (see "IRQ storm ROOT-CAUSED").
+  Next focused effort = make the audio engine's "available samples" field non-zero
+  (audio-DMA/FIFO feeding), which may also overlap the Step 10 APU. Alternatively
+  proceed to B (Step 07); SpongeBob (c) stays deferred until the storm is fixed.
 

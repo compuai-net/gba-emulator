@@ -245,3 +245,31 @@ diagnoses must be re-measured with the fixed timers before pulling the APU forwa
 - **Golden-comparison gotcha:** run-tests.sh invokes gba_cli with `--dump-ewram`, which traces the EWRAM
   self-test (0xDEADBEEF/0x12345678 writes at pc=0x0). Manual trace comparisons without that flag produce
   empty traces and a false "stale golden" alarm. The deadbeef lines are part of every ROM golden trace.
+
+### Step 06 — SpongeBob IRQ storm: ROOT CAUSE (diagnosed 2026-12-12)
+The ~315 kHz VBlank IRQ storm that blocks SpongeBob (Step 06c) is the game's
+**software audio mixer running away and overwriting the VBlank IRQ handler in IWRAM**.
+
+- The game mixes audio in software: `mix_channel` (IWRAM 0x3004aa8, called from
+  0x3004c64) -> stereo resampler (IWRAM 0x30049d0). It reads samples from EWRAM
+  0x2007895 into dst=0x3000800 (IWRAM), volume coeffs r8=12 / r7=4.
+- The resampler's loop-exit counter `lr` = the sample-count argument = **0**. The only
+  real exit is `subs lr,#1 / bne`; lr=0 wraps to 0xFFFFFFFF => ~4e9 iterations. (The
+  cmp/bge + subs/bne were step-traced and are CORRECT — the runaway is data-driven, not
+  a CPU bug.) Each iteration writes a stereo pair (`strh [r4]`/`strh [r4,#2]`) and
+  `r4 += 4`, so dst ploughs up through IWRAM.
+- At frame ~6 (~cycle 1.71M) dst reaches 0x3003d00 and overwrites the VBlank dispatcher
+  at 0x3003d30 (handler ptr 0x3007ffc -> 0x3003d30) with audio sample bytes. The garbage
+  "handler" never clears the VBlank IF => storm (>1M invocations / 200 frames). This also
+  explains the previously-seen "handler writes 0xbb, never IF" and corrupt-SP symptoms.
+- Count=0 origin: `count = min([audio_struct+0x12c], max_samples)`; the guard
+  `cmp r6,#0 / ble skip` checks only max, NOT availability. The "available samples" field
+  [arg0+0x12c] reads 0 in our emulator => mix_channel(0) is still called.
+- **Verdict: EMULATOR bug** (the released game works on real hardware, where the field is
+  non-zero and the mix terminates after a few hundred samples). Next: determine why the
+  audio engine's "available samples" field is 0 — likely incomplete audio-DMA/FIFO feeding
+  (overlaps Step 10 APU) or an un-updated state field.
+- Method: 12 diagnostic harnesses (/workspace/irqdiag*.cpp) doing ARM-state pc-gated
+  register dumps, step-level loop tracing, call-chain reconstruction, and pre-overwrite
+  IWRAM dumps (/workspace/dump_*.bin) disassembled with capstone. Timers::ovfTotal
+  diagnostic counters added; full suite remained green throughout.
