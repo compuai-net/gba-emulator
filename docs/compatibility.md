@@ -85,6 +85,20 @@ exposes a > 16.6 ms frame.
   rendering Mode-4 content incompletely. Real-hardware behaviour untested
   (no device in this VM). The garbled loading-screen text (Mode-4 OBJ font
   tile-mapping) is a separate rendering topic (see OBJ-wrap fix `d26f77c`).
+  **RESOLUTION 2026-12-13 (session 2): the ROM copy itself is a broken dump —
+  user-verified.** Corroborated independently on the emulator side: the cart
+  header check has reported `checksum=BAD` for this file since the very first
+  run (`title="SBSPBATTLEBB" code="BSQE" size=8388608 checksum=BAD`). The
+  loading hang diagnosed above — and the Rust-port reports of "crashes after
+  a few seconds" + "wrong colours" against this same file — are therefore
+  attributable to the **corrupted dump**, not to emulator bugs: the C++ and
+  Rust cores execute this file faithfully and identically (600-frame
+  framebuffer pixel-identical C++ CLI vs Rust CLI; Rust GUI headless ==
+  Rust CLI; exact cycle totals; Rust 16–23 % faster than C++ -O3). The
+  Step-15 counter-cap/START-press trace above remains valid as a description
+  of what *this broken dump's* code does, but it documents corrupted ROM
+  logic, not intentional design. **Action:** re-test with a verified clean
+  dump before drawing any compatibility conclusion from this file.
 - **Plan's curated 10–20 commercial-title list: NOT VERIFIABLE in this VM.**
   Only one commercial ROM is available. The commercial compatibility long
   tail therefore stays **unverified/unshipped**; the homebrew list above is

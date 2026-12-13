@@ -5,6 +5,19 @@ Implement the GBA emulator from /workspace/gba-emulator-plan/ (14 steps), test R
 User writes German; replies in German. Standing instruction: keep WORKSTATE / PROJECT_KNOWLEDGE updated
 and committed ("Continue and make checkpoints"). Finish a step before stopping.
 
+**Session 2026-12-13 (b): SpongeBob ROM = broken dump — RESOLVED.** User verified
+the commercial test-ROM copy (`/workspace/sb.gba`, "SpongeBob BfBB (U) [hI]") is
+broken. Emulator-side corroboration: cart header `checksum=BAD` since the first
+run. Consequences: (1) the Step-15 loading hang (e1802d3) and the Rust-port
+"crash after a few seconds" / "wrong colours" reports trace back to the
+corrupted dump, NOT the emulator — C++ and Rust cores run this file
+faithfully and identically (600-frame PNG pixel-identical C++ CLI vs Rust
+CLI; Rust GUI headless == CLI; exact cycle totals; Rust 16–23 % faster).
+(2) Rust-port Phase 7 is unaffected: its 11/11 golden sweep never used this
+ROM (commercial ROMs live outside git by policy). (3) Compatibility
+conclusions from this file are void until re-tested with a verified clean
+dump. No emulator code changes this session.
+
 **Step 07 affine BG2/BG3 DONE and golden-verified this commit.** Mode 1 (BG0/BG1 text + BG2 affine) and
 Mode 2 (BG2+BG3 affine) now render rotated/scaled backgrounds: A-D matrices (BG2PA..BG3PD, s16 Q8.8 @
 0x4000020-0x36), reference points (BG2X/Y, BG3X/Y, s32 bits 0-27 @ 0x28-0x3E), per-scanline internal-register
