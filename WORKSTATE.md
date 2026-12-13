@@ -927,3 +927,25 @@ Frames 1-600 Pixelweise vergleichen).
 - **Commit:** 8887b4c (gui-audiofix) + dieser WORKSTATE-Commit, beide gepusht.
 - **Screenshot:** `sb_gui_3x.png` (Ladebildschirm: Shape-Motiv + 2-Zeilen OBJ-Schrift, weisse Fuellung + dunkle Kontur).
 - **Naechster Schritt (unchanged):** Step 15 -- SpongeBob Lade->Titel-Ubergang debuggen.
+
+## Session 2026-12-13 (Step 15): SpongeBob Ladebildschirm-Hängen — Root-Cause diagnostiziert
+
+- **Auftrag:** Warum bleibt *SpongeBob – Battle for Bikini Bottom (U) [hI]* (`/workspace/sb.gba`, kommerziell, **niemals committen**) im Ladebildschirm statt ins Titel-Menü zu kommen?
+- **Methode:** eigenes Probe-Rig `/workspace/.tmp/sb15/probe17..23.cpp`, linkt `src/core/machine.hpp` + `build-gui/libgba_core.a` (Muster `tools/ringdump`); Capstone-Disassembly der IWRAM-Routinen (`0x03003100..0x03003E98`); `cpu.traceInstr`-Regions-Zensus.
+- **Root-Cause (verifiziert):** Die Lade-Routine treibt einen **Lade-Zähler** `[0x0300510C]` (IWRAM) über DMA-"Steps" (`bl 0x3E9C` = reine LDM/STM+Clamp-Kopierhelfer, **kein** Hardware-Wait). ROM-Branch-Logik:
+  - `0x3314 cmp r4,#0xF` + `0x3320 bgt` → Inkrement-Pfad nur bei Zähler ≤15 ⇒ **cappt bei 16** (1. Hälfte, Kanäle 30…0).
+  - `0x338C cmp r4,#0x10` + `0x3390 ble` → 2. Hälfte (Pfad >16, Kanäle 0…32) verlangt Zähler **≥17** — von 16 aus **unerreichbar**.
+  - `0x31E4 cmp ip,#0x20` + `0x31E8 ldmdbgt` → Exit (Return) erst bei Zähler **>32**.
+  ⇒ Zähler bleibt bei 16 stuck, Exit nie erreicht ⇒ **Ladebildschirm hängt ewig**.
+- **Einziger ROM-Ausweg:** START-Press-Flanke-Handler `0x320C–0x3230` (liest KEYINPUT `0x04000130`, **active-low**; previous=released & current=pressed). Wenn Zähler ≤16 → `rsb r3,ip,#0x21; strle r3,[lr]` schreibt **`33 − Zähler`** (16→17). Damit ist der >16-Pfad erreichbar, Zähler läuft 17→33 selbst hoch, >32 ⇒ Epilog ⇒ Return.
+- **Verifikation (Probe-Rig):**
+  - probe22 Regions-Zensus **ohne** START (40 F): Zähler=**16**; Poll-Flag `[0x03007FF8]=1`; Dispatcher(`0x3D30`)/Flag-Setter(`0x3834`→`[0x03007FF8]=1`)/handler5(`0x3810`, schreibt `0x040000C6/D2`=0xB640)/VCount-Handler **alle aktiv**, IE=0x0025/IF=0x0000 ⇒ **IRQ-/Bus-Pfad i.O., NICHT der Hänger**.
+  - probe22 Zensus **mit** START: Zähler=**33** (>32) → Exit ausgelöst; 2.7× mehr Instr/Fram (189k vs 70k) — Spiel arbeitet weiter.
+  - probe20/21 START injiziert (F41–46): 16→17 (Flanke) → 33 (Selbst-Inkrement) → Lade-Funktion kehrt zurück (~F60) → **Bildschirm ändert sich** (`compare AE` = 31314/38400 ≈ 81.5 % Pixel).
+  - probe23 Post-START (F600): DISPCNT=0x9444 (Mode 4, BG2+OBJ), **VCOUNT läuft** (PPU aktiv), Framebuffer = **exakt 1 Farbe** `0x00007FFF` (Azure RGB(0,127,255), 38400/38400 Px) — **kein Titel-Menü**.
+- **Fazit:** Das Lade-Hängen ist **ROM-Verhalten** (Zähler-Cap 16 + START-only-Ausweg), **kein** Emulator-Bug im IRQ-/Bus-Pfad. Der Emulator exekutiert die ROM-Logik faithful (Zähler verläuft sauber 0→16; START-Overwrite `33−x` exakt wie disassembliert; keine dritte Inkrement-Stelle — nur `0x3178`/`0x3350`/`0x33C8`/`0x3230`).
+- **Offen / NICHT verifiziert:**
+  1. **Echtes Gerät nicht verfügbar** — ob Hardware dasselbe Cap-Zeigt, ist ungetestet. (Cap-Logik ist deterministischer ROM-Code; Emulator-Parität per Disassembly+Census belegt.)
+  2. **Post-START-Azure-Bildschirm:** Spiel erreicht kein Titel-Menü. Verdacht: START-Skip umgeht eigentliche Initialisierung, ODER dieses ROM (Hack-Tag „[hI]") rendert Mode-4-Inhalte unvollständig. **Nicht aufgelöst.**
+  3. **Verrackelter Text** auf dem Ladebildschirm (Mode-4-OBJ-Font-Tile-Mapping) = separates Render-Thema (siehe OBJ-Wrap-Fix `d26f77c`).
+- **Kein Code-Change** im Emulator nötig für den Lade-Hängen (faithful). Bei Wunsch nach Titel-Menü: Rendering des Post-START-Zustands bzw. ROM-Intität/Verhalten auf echtem Gerät klären.

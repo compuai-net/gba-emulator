@@ -56,12 +56,35 @@ exposes a > 16.6 ms frame.
   (psg 60 s WAV: 93.8 % non-zero, peak 10922 = full-scale PSG mix).
 - **Commercial test ROM (external, never in the repo):** SpongeBob SquarePants
   — Battle for Bikini Bottom boots, executes and renders (mauve backdrop +
-  partial shapes) but stays in its **loading state** after 60 s: no title
+  partial shapes) but stays in its **loading state** indefinitely: no title
   screen. Known blocker carried since Step 06; the SWI/LR and IRQ-storm fixes
-  got it from "100 % white" to "renders partial graphics". Diagnosing the
-  loading state needs MMIO-trace diffing against a working reference
-  (mGBA) — out of scope for this VM (no commercial ROM library, no reference
-  emulator available here).
+  got it from "100 % white" to "renders partial graphics".
+
+  **Root cause diagnosed 2026-12-13 (Step 15, probe-Rig + Capstone disasm of
+  the ROM's IWRAM loader `0x03003100..0x03003E98`).** The loader drives a
+  load-counter `[0x0300510C]` (IWRAM) over DMA "steps" (`bl 0x3E9C` = pure
+  LDM/STM+clamp copy helper, *no* hardware wait). The ROM's own branch logic
+  caps the counter at **16** (`0x3314 cmp r4,#0xF`/`bgt` + `0x338C
+  cmp r4,#0x10`/`ble`: the second-half path needs counter ≥17, unreachable
+  from 16), while the routine's exit requires counter **>32** (`0x31E4
+  cmp ip,#0x20`/`ldmdbgt`). The counter therefore sticks at 16 and the
+  loader never returns — this is **ROM behaviour, not an emulator bug**: the
+  interrupt/bus path is healthy (poll-flag `[0x03007FF8]` set by the flag
+  setter `0x3834` via the IRQ dispatcher `0x3D30`; IE=0x0025, IF=0x0000;
+  counter walks cleanly 0→16; the only write-sites are `0x3178`/`0x3350`/
+  `0x33C8`/`0x3230`). The ROM provides exactly one escape: a **START-press
+  edge** handler (`0x320C–0x3230`, KEYINPUT `0x04000130`, active-low) that,
+  while counter ≤16, stores `33 − counter` (16→17), unlocking the second
+  half so the counter self-runs to 33 (>32) and the loader returns.
+  Verified: without START the counter stays 16 (7200 frames frozen); with
+  START it goes 16→17→33, the loader returns (~f60) and the screen changes
+  (≈81.5 % of pixels). **Unresolved:** after START the game shows a single
+  uniform azure colour (framebuffer = one colour `0x00007FFF`, Mode 4,
+  VCOUNT advancing) — it never reaches a proper title menu; suspected
+  START-skip bypassing real initialisation and/or this ROM ("[hI]" hack tag)
+  rendering Mode-4 content incompletely. Real-hardware behaviour untested
+  (no device in this VM). The garbled loading-screen text (Mode-4 OBJ font
+  tile-mapping) is a separate rendering topic (see OBJ-wrap fix `d26f77c`).
 - **Plan's curated 10–20 commercial-title list: NOT VERIFIABLE in this VM.**
   Only one commercial ROM is available. The commercial compatibility long
   tail therefore stays **unverified/unshipped**; the homebrew list above is

@@ -768,3 +768,39 @@ Overwrite (getestet 2026-12-12): alle Golden-PNGs byte-identisch, aber
 `scroll`/`affine`-Trace-Logs und `fifo_stress.wav` nehmen eine 2-Zyklus-
 Phasenverschiebung -> zurueuggestellt, wartet auf Golden-Re-Record +
 Eric-Signoff. **Das ist NICHT die Windows-Crash-Ursache** (deterministisch).
+
+---
+
+## SpongeBob Ladebildschirm-Hängen — Root-Cause (Step 15, 2026-12-13, diagnostiziert)
+
+**Befund:** Das commercial ROM *SpongeBob – Battle for Bikini Bottom (U) [hI]*
+bleibt ewig im Ladebildschirm. **Ursache ist ROM-Verhalten, kein
+Emulator-Bug.** Die IWRAM-Laderoutine (`0x03003100..0x03003E98`) treibt einen
+Lade-Zähler `[0x0300510C]` über DMA-Steps (`bl 0x3E9C`, reiner
+LDM/STM+Clamp-Kopierhelfer, kein Hardware-Wait). Die ROM-Branch-Logik
+**cappt den Zähler bei 16** (`0x3314 cmp r4,#0xF`/`bgt`; der >16-Pfad
+`0x338C cmp r4,#0x10`/`ble` verlangt ≥17 — von 16 unerreichbar), während der
+Exit **>32** verlangt (`0x31E4 cmp ip,#0x20`/`ldmdbgt`). ⇒ Zähler stickt bei
+16, Lader kehrt nie zurück.
+
+**Einziger Ausweg (ROM-intendiert):** START-Press-Flanke `0x320C–0x3230`
+(KEYINPUT `0x04000130`, active-low; previous=released & current=pressed) —
+bei Zähler ≤16 schreibt sie `33 − Zähler` (16→17), entriegelt den >16-Pfad,
+Zähler läuft 17→33, >32 ⇒ Epilog ⇒ Return.
+
+**Verifikation (Probe-Rig `/workspace/.tmp/sb15`, Capstone-Disasm,
+`cpu.traceInstr`-Zensus):** IRQ-/Bus-Pfad gesund (Poll-Flag `[0x03007FF8]`
+via Flag-Setter `0x3834` + Dispatcher `0x3D30` gesetzt; IE=0x0025/IF=0;
+handler5 `0x3810` schreibt `0x040000C6/D2`=0xB640). Ohne START: Zähler=16
+(7200 F frozen). Mit START: 16→17→33, Lader returnt ~F60, Bildschirm ändert
+sich (≈81.5 % Pixel). Emulator exekutiert die ROM-Logik faithful (Zähler
+sauber 0→16; `33−x` exakt wie disassembliert; write-sites nur
+`0x3178`/`0x3350`/`0x33C8`/`0x3230`).
+
+**Offen:** Post-START zeigt das Spiel eine **einfarbige Azure-Fläche**
+(Framebuffer = 1 Farbe `0x00007FFF`, Mode 4 DISPCNT=0x9444, VCOUNT läuft) —
+**kein Titel-Menü**. Verdacht: START-Skip umgeht echte Initialisierung und/
+oder dieses ROM ("[hI]"-Hack-Tag) rendert Mode-4-Inhalte unvollständig.
+Echtes Gerät in dieser VM nicht verfügbar ⇒ Hardware-Verhalten ungetestet.
+Der rackelige Ladebildschirm-Text (Mode-4-OBJ-Font) ist separat (OBJ-Wrap
+`d26f77c`). **Kein Emulator-Code-Change für den Lade-Hänge nötig.**
