@@ -339,10 +339,21 @@ int main(int argc, char** argv) {
     if (g.statePath.empty()) g.statePath = romPath + ".gstate";
 
     // --- SDL init ------------------------------------------------------------
-    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_EVENTS) != 0) {
+    // Video + events are mandatory. Audio is best-effort: on machines without
+    // an audio device (headless servers, VMs, containers) SDL_Init with
+    // SDL_INIT_AUDIO fails outright -- and since SDL 2.32 the dummy audio
+    // driver is demand-only, so SDL_AudioInit(NULL) refuses it. We init audio
+    // as a separate subsystem and fall back to the manual pump (see below).
+    if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS) != 0) {
         std::fprintf(stderr, "gui: SDL_Init failed: %s\n", SDL_GetError());
         gba_free(g.gba);
         return 2;
+    }
+    const bool audioAvailable = (SDL_InitSubSystem(SDL_INIT_AUDIO) == 0);
+    if (!audioAvailable) {
+        std::fprintf(stderr,
+                     "gui: audio subsystem unavailable (%s) -- continuing "
+                     "with manual pump\n", SDL_GetError());
     }
     SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "0");   // nearest filter
     g.win = SDL_CreateWindow(("gba_gui -- " + g.romName).c_str(),
@@ -375,7 +386,7 @@ int main(int argc, char** argv) {
     // (the dummy audio driver never calls back -- the manual pump proves the
     // drain path instead). --audio on|off forces either way.
     const bool framesMode = framesTarget > 0;
-    const bool wantDevice = audioForce ? audioOn : !framesMode;
+    const bool wantDevice = audioAvailable && (audioForce ? audioOn : !framesMode);
     if (wantDevice) {
         SDL_AudioSpec want{}, have{};
         want.freq = 48000;
