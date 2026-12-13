@@ -962,3 +962,15 @@ Frames 1-600 Pixelweise vergleichen).
   2. **Post-START-Azure-Bildschirm:** Spiel erreicht kein Titel-Menü. Verdacht: START-Skip umgeht eigentliche Initialisierung, ODER dieses ROM (Hack-Tag „[hI]") rendert Mode-4-Inhalte unvollständig. **Nicht aufgelöst.**
   3. **Verrackelter Text** auf dem Ladebildschirm (Mode-4-OBJ-Font-Tile-Mapping) = separates Render-Thema (siehe OBJ-Wrap-Fix `d26f77c`).
 - **Kein Code-Change** im Emulator nötig für den Lade-Hängen (faithful). Bei Wunsch nach Titel-Menü: Rendering des Post-START-Zustands bzw. ROM-Intität/Verhalten auf echtem Gerät klären.
+
+## Crash Bandicoot (ACQP) — Diagnose (Session)
+**Gefixt & committed (087e1bb):** THUMB BL/BLX lr-Bit0 + THUMB ADD/SUB 3-Operand-Decode.
+Suite 44/44 gruen, Golden-Paritaet C++ wiederhergestellt (CHECKSUM bc551859).
+**Blocker (offen):** Crash bootet (Cart OK, EWRAM-Init 47537 Writes, Palette 258, IRQ-Setup
+IE/IF/IME) entgleist aber bei der Boot-Initialisierung: nie VRAM-Writes, DISPCNT bleibt 0x40
+(kein echter Modus), CPU landet bei pc=0x150 (BIOS-Shim-IRQ-Handler-Bereich; Handler 0x140
+dispatchet via [0x03007FFC]). Emulator hat volle dot-accurate IRQ-Logik (VBlank/HBlank via
+PPU) -- also nicht "VBlank fehlt". C++ rendert dasselbe ROM ebenfalls schwarz (fruehere
+Verifikation) => geteiltes Limit (Boot/BIOS-shim-Ebene), kein reiner Rust-Portierungsbug.
+**Naechste moegliche Schritte:** (a) IRQ-Dispatch-Detailtrace ([0x03007FFC]-Inhalt, wann IRQ
+feuert), (b) Boot-/BIOS-shim-Kompatibilitaet pruefen, (c) C++-Trace direkt vergleichen.

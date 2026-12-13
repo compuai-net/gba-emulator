@@ -767,11 +767,16 @@ uint32_t Cpu::stepThumb() {
         r[rd] = val;
         setFlags((val >> 31) & 1, val == 0, carry, flagV());
     }
-    // ---- ADD/SUB reg (00011): 0x1800=ADD, 0x1A00=SUB; Rdn = Rdn (+-) Rm ----
-    else if ((hw & 0xFE00) == 0x1800 || (hw & 0xFE00) == 0x1A00) {
-        bool sub = (hw & 0x0200) != 0;             // bit9 selects SUB
-        uint32_t rm = (hw >> 6) & 7, rdn = hw & 7;
-        uint32_t a = r[rdn], b = r[rm], res; bool c, v;
+    // ---- ADD/SUB reg+imm (00011 op) 0x1800-0x1FFF: 3-operand Rd = Rn (+-) Rm/imm3 ----
+    // [10:9]: 00=ADD reg, 01=SUB reg, 10=ADD imm3, 11=SUB imm3
+    // [8:6]=Rm/imm3, [5:3]=Rn, [2:0]=Rd  (original Thumb/ARMv4T; Unicorn/QEMU-geprüft)
+    else if ((hw & 0xF800) == 0x1800) {
+        bool sub  = (hw & 0x0200) != 0;            // bit9: SUB
+        bool imm  = (hw & 0x0400) != 0;            // bit10: Immediate-Form
+        uint32_t field = (hw >> 6) & 7;            // [8:6]: Rm-Nummer oder imm3-Wert
+        uint32_t rn = (hw >> 3) & 7;               // [5:3]
+        uint32_t rd = hw & 7;                      // [2:0]
+        uint32_t a = r[rn], b = imm ? field : r[field], res; bool c, v;
         if (!sub) {
             uint64_t t = (uint64_t)a + b;
             res = (uint32_t)t; c = (t >> 32) & 1;
@@ -779,7 +784,7 @@ uint32_t Cpu::stepThumb() {
         } else {
             res = a - b; c = (a >= b); v = ovfSub(a, b, res);
         }
-        r[rdn] = res;
+        r[rd] = res;
         setFlags((res >> 31) & 1, res == 0, c, v);
     }
     // ---- 0x4000-0x47FF group ----
@@ -827,16 +832,33 @@ uint32_t Cpu::stepThumb() {
             if (!flagOnly) r[rdn] = res;
             setFlags((res >> 31) & 1, res == 0, c, v);
         }
-        else if ((hw >> 8) == 0x44 || (hw >> 8) == 0x45) {
-            // ADD (register): Rd = Rd + Rm; H = bit7 selects a high destination.
-            // (Best-effort encoding; not covered by the Step-05 table -- Step 13.)
-            uint32_t H = (hw >> 7) & 1, rm = (hw >> 3) & 0xF, rd = hw & 7;
-            uint32_t dst = H ? (8 + rd) : rd;
-            r[dst] = r[dst] + r[rm];
+        else if ((hw >> 8) == 0x44) {
+            // ADD (register) T0/T1 -- capstone-verified: Rm = bits[6:3]
+            // (0-15), Rd = (bit7 ? 8+bits[2:0] : bits[2:0]). Best-effort
+            // (no flag writes; C++/Rust parity, flag behaviour unverified).
+            uint32_t rm = (hw >> 3) & 0xF;
+            uint32_t rd = (hw & 7) + (((hw >> 7) & 1) << 3);
+            r[rd] = r[rd] + r[rm];
+        }
+        else if ((hw >> 8) == 0x45) {
+            // CMP (register) -- capstone-verified: Rm = bits[6:3] (0-15),
+            // Rn = (bit7 ? 8+bits[2:0] : bits[2:0]). Flags only, NO
+            // writeback. Was mis-decoded as ADD together with 0x44xx, which
+            // corrupted Rn every execution -- this broke emibios' word-copy
+            // loop (cmp r1, ip = 0x4561): the boot screen never handed off.
+            uint32_t rm = (hw >> 3) & 0xF;
+            uint32_t rn = (hw & 7) + (((hw >> 7) & 1) << 3);
+            uint32_t a = r[rn], b = r[rm];
+            uint32_t res = a - b;
+            setFlags((res >> 31) & 1, res == 0, a >= b, ovfSub(a, b, res));
         }
         else if ((hw >> 8) == 0x46) {
-            // MOV (register), Rm 0-15 (incl PC/LR): Rd = Rm
-            uint32_t rm = (hw >> 3) & 0xF, rd = hw & 7;
+            // MOV (register) T2 -- capstone-verified layout: 0100 0110,
+            // bit6 selects Rm high (r8-r15), bit7 selects Rd high;
+            // Rm = bits[5:3], Rd = bits[2:0]. 0x46C0 (mov r8, r8) is the
+            // assembler's flag-preserving nop filler (emibios TPAD nops).
+            uint32_t rm = ((hw >> 3) & 7) + (((hw >> 6) & 1) << 3);
+            uint32_t rd = (hw & 7) + (((hw >> 7) & 1) << 3);
             r[rd] = r[rm];
         }
         else if ((hw >> 8) == 0x47 && !((hw >> 7) & 1)) {
@@ -847,9 +869,13 @@ uint32_t Cpu::stepThumb() {
             cost = 2;
         }
         else if ((hw >> 8) == 0x47 && ((hw >> 7) & 1)) {
-            // BLX (register): link (LR = addr+2, Thumb return) + switch
+            // BLX (register): link (LR = addr+2 | 1, Thumb return) + switch.
+            // Bit0 convention (ARMv7/GBATEK): an LR set while in Thumb state
+            // carries bit0=1 so a later BX lr (or pop{r1};bx r1 trampoline)
+            // restores Thumb state. Found via Crash Bandicoot (ACQP): without
+            // it the game's tail trampoline dropped into ARM on Thumb code.
             uint32_t rm = (hw >> 3) & 0xF;
-            r[14] = addr + 2;
+            r[14] = (addr + 2) | 1u;
             uint32_t target = r[rm] & ~1u;
             thumb = (r[rm] & 1) != 0;
             next = target;
@@ -1009,7 +1035,11 @@ uint32_t Cpu::stepThumb() {
         uint32_t raw = (imm10 << 12) | (J1 << 11) | (J2 << 10) | ((hw2 & 0x1FF) << 1);
         int32_t off = (raw & 0x200000u) ? (int32_t)(raw | 0xFFC00000u) : (int32_t)raw;
         uint32_t target = (addr + 4) + (uint32_t)off;
-        r[14] = addr + 4;                                    // LR: next halfword
+        // LR: next halfword | 1 -- Thumb-state LR always carries bit0=1
+        // (ARMv7/GBATEK) so BX lr returns to Thumb. Crash Bandicoot (ACQP)
+        // regression: a plain addr+4 made its pop{r1};bx r1 trampoline fall
+        // into ARM mode on Thumb code -> literal pool executed -> PC=0.
+        r[14] = (addr + 4) | 1u;
         if ((hw2 & 0xF800) == 0xF800) {                      // BL (11111): Thumb
             next = target;
         } else if ((hw2 & 0xF800) == 0xE800) {               // BLX (11101): ARM

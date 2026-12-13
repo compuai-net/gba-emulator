@@ -147,13 +147,15 @@ C("b_fwd",         [b_uncond(0,4), 0x1C00,0x1C00,0x1C00, mov_imm(5,0x21)],
 # backward samples; formula in cpu.cpp stepThumb). hw1 prefix 11110; hw2
 # prefix 11111 = BL (stay Thumb), 11101 = BLX-im (switch to ARM).
 # bl_fwd: F000/F807 -> offset +0xE -> target BASE+0x12 = movs r1,#0x55 (0x2155)
+# Thumb-LR traegt bit0=1 (Unicorn/QEMU verifiziert: LR=(addr+4)|1), damit BX-lr
+# Trampolines nach Thumb zurueckkehren. Crash Bandicoot (ACQP)-Regression.
 C("bl_fwd", [0xF000, 0xF807] + [0]*7 + [mov_imm(1, 0x55)],
-  [(A_REG, 1, 0x55), (A_REG, 14, BASE + 4)])
+  [(A_REG, 1, 0x55), (A_REG, 14, (BASE + 4) | 1)])
 # blx_imm: F000/E80E -> offset +0x1C -> target BASE+0x20. ARM "mov r3,#0x66"
 # (0xE3A03066) stored little-endian as halfwords 0x3066,0xE3A0 at idx 16,17;
 # the ARM decode of those halfwords proves the BLX state switch.
 C("blx_imm", [0xF000, 0xE80E] + [0]*14 + [0x3066, 0xE3A0],
-  [(A_REG, 3, 0x66), (A_REG, 14, BASE + 4)])
+  [(A_REG, 3, 0x66), (A_REG, 14, (BASE + 4) | 1)])
 
 # ===================== PUSH/POP with LR/PC in the register list =============
 # keystone-verified encodings: push {lr}=0xB500, push {r4,lr}=0xB510,
