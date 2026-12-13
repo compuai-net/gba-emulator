@@ -918,3 +918,12 @@ Frames 1-600 Pixelweise vergleichen).
   zurueuggestellt + dokumentiert, wartet auf Re-Record-Signoff.
 - Suite nach Revert: `all ROMs OK (golden-verified)`, Goldens byte-identisch
   zu HEAD (git checkout tests/golden).
+
+## Session 2026-12-13 (Linux-GUI-Start + Headless-Audiofix)
+- **Auftrag:** Linux-Version bauen, starten, Screenshot der kommerziellen ROM.
+- **Befund 1:** `build/gba_gui` ist ein Platzhalter (Default-Config `GBA_BUILD_GUI=OFF`); echtes GUI-Target ist `build-gui/` bzw. `build-release/` ( SDL2 static aus `/workspace/sdl2-build`, Includes `/workspace/sdl2-shim` + `include-config-release`).
+- **Befund 2 (echter Bug, gefixt):** GUI startete headless NICHT: `SDL_Init(...|SDL_INIT_AUDIO)` scheitert auf Maschinen ohne Audio-Geraet, und seit SDL 2.32.8 ist der Dummy-Audio-Treiber `demand_only=SDL_TRUE` (SDL_diskaudio.c:191, SDL_dummyaudio.c:62-64) -> `SDL_AudioInit(NULL)` ueberspringt ihn -> "No available audio device". Env-Workaround waere `SDL_AUDIODRIVER=dummy` (NICHT `SDL_AUDIO_DRIVER` -- das ist der Compile-Makro-Name!). Fix: Audio als separates `SDL_InitSubSystem` mit Warning + Manual-Pump-Fallback (src/gui/main.cpp).
+- **Verifikation:** GUI headless (nur `SDL_VIDEODRIVER=dummy`) SpongeBob 600 Frames: 168.736.375 Zyklen, ~8.46 ms/frame, pumped=96000 Samples; Screenshot **pixel-identisch zur CLI** (`compare -metric AE` = 0). `gba_api_tests` mit ROM-Args: 38/38. Suite: all ROMs OK (golden-verified). Release-Tarball (`releases/gba-emulator-linux-x86_64.tar.gz`, 2.68 MB) neu gepackt + Smoke-Test aus gepacktem Binary erfolgreich.
+- **Commit:** 8887b4c (gui-audiofix) + dieser WORKSTATE-Commit, beide gepusht.
+- **Screenshot:** `sb_gui_3x.png` (Ladebildschirm: Shape-Motiv + 2-Zeilen OBJ-Schrift, weisse Fuellung + dunkle Kontur).
+- **Naechster Schritt (unchanged):** Step 15 -- SpongeBob Lade->Titel-Ubergang debuggen.
